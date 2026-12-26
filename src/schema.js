@@ -286,7 +286,19 @@
   }
   const modelOf = (c) => (c && MODEL_PROTOCOLS.includes(c.protocol) && MODEL_BY_ID[c.model]) || null;
 
-  const api = { MODELS, MODEL_BY_ID, applyModel, modelOf, PROTOCOLS, PROTOCOL_IDS, RTP_VIDEO, RTP_AUDIO, FIELDS, FIELD_BY_KEY, TABS, CONNECTION_KEYS, defaults, normalize, visible, tabVisible, parseUrl, isMulticast, displayUrl, validate };
+  // Klasör ağacı kameralar ve dronlar için ortaktır; her bölüm kendi öğelerini içeren (ya da kendisinde açılmış) klasörleri gösterir
+  function foldersFor(kind, lib) {
+    const folders = lib.folders || []; const cams = lib.connections || []; const drones = lib.drones || [];
+    const has = (list, id) => list.some((x) => (x.folderId || null) === id);
+    const shown = (f, depth) => {
+      const own = has(kind === 'drones' ? drones : cams, f.id); const other = has(kind === 'drones' ? cams : drones, f.id);
+      if (own || (f.section === 'drones' ? kind === 'drones' : kind !== 'drones' && !other && !folders.some((x) => x.parentId === f.id))) return true;
+      return depth < 30 && folders.some((x) => x.parentId === f.id && shown(x, depth + 1));
+    };
+    return folders.filter((f) => shown(f, 0));
+  }
+
+  const api = { foldersFor, MODELS, MODEL_BY_ID, applyModel, modelOf, PROTOCOLS, PROTOCOL_IDS, RTP_VIDEO, RTP_AUDIO, FIELDS, FIELD_BY_KEY, TABS, CONNECTION_KEYS, defaults, normalize, visible, tabVisible, parseUrl, isMulticast, displayUrl, validate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SCHEMA = api;
 })(typeof self !== 'undefined' ? self : this);

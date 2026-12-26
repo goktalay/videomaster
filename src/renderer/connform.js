@@ -270,7 +270,7 @@ async function editConnection(conn, { folderId = null, settings = {} } = {}) {
   if (!initial) return null;
   const form = buildConnForm(initial, { caps: about });
   return openModal({
-    title: conn ? t('cf.editTitle') : t('cf.newTitle'), iconName: conn ? 'gear' : 'plus', width: 820, body: form.el,
+    title: conn && conn.id ? t('cf.editTitle') : t('cf.newTitle'), iconName: conn ? 'gear' : 'plus', width: 820, body: form.el,
     buttons: [
       { label: t('cf.test'), icon: 'flask', left: true, onClick: async (_m, btn) => { await form.test(btn); return false; } },
       { label: t('common.cancel'), value: null },

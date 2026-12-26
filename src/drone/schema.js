@@ -56,6 +56,7 @@
     // Araçtan öğrenilen tür (bağlıyken yazılır): { vehicle, mavType, frame }
     const det = src.detected;
     d.detected = det && typeof det === 'object' && typeof det.vehicle === 'string' ? { vehicle: det.vehicle.slice(0, 20), mavType: Number(det.mavType) || 0, frame: String(det.frame || '').slice(0, 60) } : null;
+    d.folderId = src.folderId ? String(src.folderId).slice(0, 40) : null;
     d.serialPort = d.serialPort.trim();
     d.host = d.host.trim();
     return d;

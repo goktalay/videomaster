@@ -48,7 +48,7 @@ function device(name) {
   const acc = createAccount({
     userDataDir: dir, appVersion: '1.0.0', encrypt: (s) => s, decrypt: (s) => s,
     getStore: () => store,
-    replaceLibrary: ({ folders, connections, settings, syncMeta }) => { Object.assign(store, { folders, connections, syncMeta }); Object.assign(store.settings, settings); },
+    replaceLibrary: ({ folders, connections, drones, settings, syncMeta }) => { Object.assign(store, { folders, connections, drones, syncMeta }); Object.assign(store.settings, settings); },
     persistStore: () => {}, backupAndClearLibrary: () => null, onStatus: () => {}, onSessionExpired: () => {}, onUpdate: () => {},
   });
   return { store, acc };
@@ -85,4 +85,19 @@ test('iki cihaz: bağlantı tanımı (şifresiyle) senkronlanır, cihaza özgü 
   await B.acc.syncNow();
   await A.acc.syncNow();
   assert.strictEqual(A.store.connections.length, 0);
+});
+
+test('dron klasörü iki cihaz arasında senkronlanır', async () => {
+  const DRONE = require('../src/drone/schema');
+  const A = device('dk1');
+  const B = device('dk2');
+  await A.acc.login('test@example.com', 'Test1234!', true);
+  await A.acc.syncNow();
+  A.store.folders.push({ id: 'fd1', name: 'Filo', parentId: null, section: 'drones' });
+  A.store.drones = [{ ...DRONE.normalize({ name: 'Keşif', linkType: 'udpin', localPort: 14550, folderId: 'fd1' }), id: 'dr1', createdAt: Date.now() }];
+  await A.acc.syncNow();
+  await B.acc.login('test@example.com', 'Test1234!', true);
+  await B.acc.syncNow();
+  assert.deepStrictEqual(B.store.folders.find((f) => f.id === 'fd1'), { id: 'fd1', name: 'Filo', parentId: null, section: 'drones' });
+  assert.strictEqual(B.store.drones.find((d) => d.id === 'dr1').folderId, 'fd1');
 });

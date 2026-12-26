@@ -4,6 +4,8 @@
 
 let data = { folders: [], connections: [], drones: [], flights: [], missions: [], settings: {} };
 let currentFolder = null;
+const foldersHere = () => SCHEMA.foldersFor(section, data); // açık bölümün klasörleri (kameralar / dronlar)
+const FOLDERED = ['cameras', 'drones'];
 let query = '';
 let selectedId = null;
 const states = new Map();   // bağlantıId -> oturum durumu
@@ -13,6 +15,8 @@ const subscribed = new Set();
 const thumbVer = new Map();
 
 const $ = (s) => document.querySelector(s);
+const FORM = new URLSearchParams(location.search);
+if (FORM.get('form')) document.documentElement.classList.add('only-form');
 
 // --- Başlangıç ---------------------------------------------------------------
 $('.search-ico').innerHTML = icon('search');
@@ -35,24 +39,24 @@ $('#btnNew').onclick = () => newItem();
 // Bölümler: Kameralar (akışlar ve yapay görü), Dronlar (uçuş kontrolcüleri), Uçuşlar (dron + kamera + harita)
 let section = 'cameras';
 function newItem() {
-  if (section === 'drones') return editDrone(null);
+  if (section === 'drones') return editDrone(null, currentFolder);
   if (section === 'flights') return editFlight(null, data).then((id) => { if (id) window.api.openFlight(id); });
   if (section === 'missions') return newMission();
   return newConnection();
 }
 function paintSections() {
   $('#sections').innerHTML = [['cameras', 'video'], ['drones', 'upload'], ['missions', 'route'], ['flights', 'globe']].map(([s, ic]) => `<button type="button" data-s="${s}" class="${section === s ? 'on' : ''}">${icon(ic)}${esc(t(`sec.${s}`))}</button>`).join('');
-  $('#btnNewFolder').classList.toggle('hidden', section !== 'cameras');
-  $('#crumbs').classList.toggle('hidden', section !== 'cameras');
+  $('#btnNewFolder').classList.toggle('hidden', !FOLDERED.includes(section));
+  $('#crumbs').classList.toggle('hidden', !FOLDERED.includes(section));
   $('#btnNew').title = `${section === 'drones' ? t('dr.newTitle') : section === 'flights' ? t('fl.newTitle') : section === 'missions' ? t('ms.newTitle') : t('app.newConnection')} (Ctrl+N)`;
 }
 $('#sections').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b || b.dataset.s === section) return;
-  section = b.dataset.s;
-  window.api.setSettings({ section });
-  render();
+  goSection(b.dataset.s);
 };
+function goSection(s) { section = s; currentFolder = null; window.api.setSettings({ section }); render(); }
+window.api.onSection((s) => goSection(s));
 window.api.onDroneBrief((b) => { droneBriefs.set(b.id, b); const chip = document.querySelector(`.drone-card[data-id="${b.id}"] [data-chip]`); if (chip) chip.innerHTML = droneChip(b.id); });
 $('#search').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); render(); });
 
@@ -72,7 +76,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-window.api.onStoreChanged((d) => { data = d; render(); paintThemeBtn(); });
+window.api.onStoreChanged((d) => { data = d; if (FORM.get('form')) return; render(); paintThemeBtn(); });
 
 // --- Akış olayları ---------------------------------------------------------------
 const isRunning = (id) => { const s = states.get(id); return !!(s && s.running); };
@@ -128,10 +132,11 @@ function reconcile() {
 let lastErrorShown = null;
 onAcct((st) => {
   const b = $('#btnAccount');
+  const gone = !st.loggedIn;
   const name = (st.user && (st.user.name || st.user.email)) || st.email || '?';
   b.querySelector('.ac-avatar').textContent = name.trim().slice(0, 1).toUpperCase();
   const s = !st.syncEnabled || st.state === 'off' ? 'off' : st.state || 'idle';
-  b.className = `account-chip s-${s}`;
+  b.className = `account-chip s-${s}${gone ? ' hidden' : ''}`;
   b.querySelector('.ac-sync').innerHTML = s === 'syncing' ? '<span class="spin"></span>' : icon(['off', 'offline', 'error'].includes(s) ? 'cloudOff' : 'cloud');
   b.title = `${(st.user && st.user.email) || st.email || ''}\n${syncText(st)}`;
   if (st.state === 'error' && st.error !== lastErrorShown) {
@@ -150,8 +155,7 @@ $('#btnAccount').onclick = (e) => {
     { label: t('acct.syncNow'), icon: 'refresh', disabled: !acct.syncEnabled, action: () => window.api.syncNow() },
     { label: t('acct.myAccount'), icon: 'open', action: () => window.api.openWeb('account') },
     { label: t('app.settings'), icon: 'gear', action: () => openSettings(data.settings || {}) },
-    '-',
-    { label: t('acct.logout'), icon: 'logout', danger: true, action: logout },
+    ...(window.api.embedded ? [] : ['-', { label: t('acct.logout'), icon: 'logout', danger: true, action: logout }]),
   ]);
 };
 
@@ -172,9 +176,23 @@ Promise.all([window.api.getStore(), window.api.streamStates(), window.api.droneB
   if (['drones', 'flights', 'missions'].includes(d.settings.section)) section = d.settings.section;
   for (const b of briefs) droneBriefs.set(b.id, b);
   for (const st of list) states.set(st.id, st);
+  if (FORM.get('form')) { runForm(); return; }
   render();
   paintThemeBtn();
 });
+
+// Master UI widget'larından açılan küçük pencere: yalnız ekleme / düzenleme / taşıma formu, bitince kapanır
+async function runForm() {
+  const drone = FORM.get('form') === 'drone'; section = drone ? 'drones' : 'cameras';
+  const id = FORM.get('id'); const folderId = FORM.get('folder') || null;
+  const item = id ? (drone ? data.drones : data.connections).find((x) => x.id === id) : null;
+  if (id && !item) return window.close();
+  document.title = FORM.get('what') === 'move' ? t('app.moveTitle', { name: item.name }) : drone ? t(item ? 'dr.editTitle' : 'dr.newTitle') : t(item ? 'cf.editTitle' : 'cf.newTitle');
+  if (FORM.get('what') === 'move') await moveDialog({ type: drone ? 'drone' : 'connection', item });
+  else if (drone) await editDrone(item, folderId);
+  else await editConnection(item, { folderId, settings: data.settings });
+  window.close();
+}
 
 // --- Yardımcılar -------------------------------------------------------------
 const folderById = (id) => data.folders.find((f) => f.id === id);
@@ -190,7 +208,7 @@ function folderPath(id) {
 }
 
 function countIn(folderId) {
-  let n = data.connections.filter((c) => (c.folderId || null) === folderId).length;
+  let n = (section === 'drones' ? data.drones : data.connections).filter((c) => (c.folderId || null) === folderId).length;
   for (const sub of data.folders.filter((f) => (f.parentId || null) === folderId)) n += countIn(sub.id);
   return n;
 }
@@ -217,13 +235,14 @@ function paintStats() {
 // --- Çizim -------------------------------------------------------------------
 function render() {
   paintSections();
+  if (currentFolder && !folderById(currentFolder)) currentFolder = null;
   if (section !== 'cameras') {
     players.clear();
+    if (section === 'drones') renderCrumbs();
     renderSection($('#grid'), section, data, query);
     paintStats();
     return;
   }
-  if (currentFolder && !folderById(currentFolder)) currentFolder = null;
   renderCrumbs();
   renderGrid();
   updateSelectionUI();
@@ -256,7 +275,7 @@ function renderGrid() {
   grid.innerHTML = '';
   players.clear();
 
-  if (!data.connections.length && !data.folders.length) {
+  if (!data.connections.length && !foldersHere().length) {
     const w = h(`<div class="welcome"><div class="new-card">
       <div class="plus">${icon('plus')}</div>
       <div class="lbl">${esc(t('common.new'))}</div>
@@ -270,10 +289,10 @@ function renderGrid() {
   let folders;
   let conns;
   if (query) {
-    folders = data.folders.filter((f) => f.name.toLowerCase().includes(query));
+    folders = foldersHere().filter((f) => f.name.toLowerCase().includes(query));
     conns = data.connections.filter((c) => [c.name, c.display, c.protocol, c.notes, t(`proto.${c.protocol}`)].some((v) => String(v || '').toLowerCase().includes(query)));
   } else {
-    folders = data.folders.filter((f) => (f.parentId || null) === currentFolder);
+    folders = foldersHere().filter((f) => (f.parentId || null) === currentFolder);
     conns = data.connections.filter((c) => (c.folderId || null) === currentFolder);
   }
   folders.sort(sortByName);
@@ -308,7 +327,7 @@ function folderCard(f) {
     e.preventDefault();
     contextMenu(e.clientX, e.clientY, [
       { label: t('common.open'), icon: 'open', action: () => goFolder(f.id) },
-      { label: t('app.newConnectionHere'), icon: 'plus', action: () => newConnection(f.id) },
+      section === 'drones' ? { label: t('dr.newTitle'), icon: 'plus', action: () => editDrone(null, f.id) } : { label: t('app.newConnectionHere'), icon: 'plus', action: () => newConnection(f.id) },
       { label: t('app.newSubfolder'), icon: 'folderPlus', action: () => newFolder(f.id) },
       '-',
       { label: t('common.rename'), icon: 'edit', action: () => renameFolder(f) },
@@ -455,8 +474,8 @@ function makeDropTarget(el, folderId) {
     depth = 0;
     el.classList.remove('drop');
     const d = JSON.parse(e.dataTransfer.getData('application/x-vdm') || '{}');
-    if (d.type === 'connection') {
-      await window.api.moveConnection(d.id, folderId);
+    if (d.type === 'connection' || d.type === 'drone') {
+      await window.api[d.type === 'drone' ? 'moveDrone' : 'moveConnection'](d.id, folderId);
       toast(t('app.connMoved'), { type: 'ok', sub: folderId ? folderById(folderId).name : t('app.all') });
     } else if (d.type === 'folder' && d.id !== folderId) {
       const ok = await window.api.moveFolder(d.id, folderId);
@@ -488,7 +507,7 @@ async function deleteConnection(c) {
 // --- Klasör işlemleri ----------------------------------------------------------
 async function newFolder(parentId = currentFolder) {
   const name = await prompt(t('common.newFolder'), { label: t('common.folderName'), placeholder: t('app.folderPh'), okText: t('common.create'), iconName: 'folderPlus' });
-  if (name) await window.api.saveFolder({ name, parentId: typeof parentId === 'string' ? parentId : currentFolder });
+  if (name) await window.api.saveFolder({ name, parentId: typeof parentId === 'string' ? parentId : currentFolder, section });
 }
 
 async function renameFolder(f) {
@@ -505,7 +524,7 @@ async function deleteFolder(f) {
 function folderOptions(selected, excludeId) {
   const out = [`<option value="">${esc(t('app.rootFolder'))}</option>`];
   const walk = (parentId, depth) => {
-    for (const f of data.folders.filter((x) => (x.parentId || null) === parentId).sort(sortByName)) {
+    for (const f of foldersHere().filter((x) => (x.parentId || null) === parentId).sort(sortByName)) {
       if (f.id === excludeId) continue;
       out.push(`<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${'&nbsp;&nbsp;&nbsp;'.repeat(depth)}${esc(f.name)}</option>`);
       walk(f.id, depth + 1);
@@ -516,7 +535,7 @@ function folderOptions(selected, excludeId) {
 }
 
 async function moveDialog({ type, item }) {
-  const current = type === 'connection' ? item.folderId : item.parentId;
+  const current = type === 'folder' ? item.parentId : item.folderId;
   const target = await openModal({
     title: t('app.moveTitle', { name: item.name }), iconName: 'move',
     body: `<div class="field"><label>${esc(t('app.targetFolder'))}</label><select class="input" id="mv">${folderOptions(current, type === 'folder' ? item.id : null)}</select></div>`,
@@ -527,5 +546,6 @@ async function moveDialog({ type, item }) {
   });
   if (!target) return;
   if (type === 'connection') await window.api.moveConnection(item.id, target.v);
+  else if (type === 'drone') await window.api.moveDrone(item.id, target.v);
   else if (!(await window.api.moveFolder(item.id, target.v))) toast(t('app.folderIntoSelf'), { type: 'err' });
 }

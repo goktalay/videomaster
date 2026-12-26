@@ -8,6 +8,7 @@
 const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const net = require('net');
 const SCHEMA = require('../schema');
@@ -29,6 +30,9 @@ function listenOnce(onData) {
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
 }
+
+// Master UI içinde görüntü çözme öteki programları bekletmesin: önceliği bir basamak düşük
+const gentle = (proc) => { if (!global.VDM_EMBED || !proc.pid) return; try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* süreç kapanmış */ } };
 
 class StreamSession extends EventEmitter {
   // deps: { getConnection(), ffmpegPath, tmpDir, hwaccels, getInfo(), setInfo(info), recordDir() }
@@ -272,6 +276,7 @@ class StreamSession extends EventEmitter {
     let proc;
     try {
       proc = spawn(this.deps.ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      gentle(proc);
     } catch (e) {
       return this._failed({ code: 'ffmpeg_missing', detail: e.message });
     }
@@ -448,6 +453,7 @@ class StreamSession extends EventEmitter {
       const args = ['-hide_banner', '-loglevel', 'warning', '-stats', '-stats_period', '1',
         ...A.inputArgs(c, ep, { record: true }), ...A.recordOutputs(c, this.info || this.deps.getInfo(), file)];
       const proc = spawn(this.deps.ffmpegPath, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+      gentle(proc);
       const parser = new LogParser();
       r.proc = proc; r.file = file; r.files.push(file); r.error = null;
       proc.stdin.on('error', () => {});

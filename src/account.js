@@ -384,8 +384,8 @@ function createAccount(deps) {
       for (const k of CONNECTION_FIELDS) data[k] = p[k] ?? null;
       out.set(p.id, { kind: 'connection', data });
     }
-    for (const f of st.folders) out.set(f.id, { kind: 'folder', data: { name: f.name, parentId: f.parentId || null } });
-    for (const d of st.drones || []) { const data = {}; for (const k of DRONE.KEYS) data[k] = d[k] ?? null; out.set(d.id, { kind: 'drone', data }); }
+    for (const f of st.folders) out.set(f.id, { kind: 'folder', data: { name: f.name, parentId: f.parentId || null, ...(f.section ? { section: f.section } : {}) } });
+    for (const d of st.drones || []) { const data = {}; for (const k of DRONE.KEYS) data[k] = d[k] ?? null; if (d.folderId) data.folderId = d.folderId; out.set(d.id, { kind: 'drone', data }); }
     for (const f of st.flights || []) { const data = {}; for (const k of DRONE.FLIGHT_KEYS) data[k] = f[k] ?? null; out.set(f.id, { kind: 'flight', data }); }
     for (const m of st.missions || []) { const data = {}; for (const k of MISSION.KEYS) data[k] = m[k] ?? null; out.set(m.id, { kind: 'mission', data }); }
     const settings = {};
@@ -453,7 +453,7 @@ function createAccount(deps) {
     const oldConnections = new Map(st.connections.map((x) => [x.id, x]));
     const live = items.filter((x) => !x.deleted && x.data);
 
-    const folders = live.filter((x) => x.kind === 'folder').map((x) => ({ id: x.id, name: x.data.name, parentId: x.data.parentId || null }));
+    const folders = live.filter((x) => x.kind === 'folder').map((x) => ({ id: x.id, name: x.data.name, parentId: x.data.parentId || null, ...(x.data.section === 'drones' ? { section: 'drones' } : {}) }));
     const connections = live.filter((x) => x.kind === 'connection').map((x) => {
       const d = x.data;
       const old = oldConnections.get(x.id) || {};

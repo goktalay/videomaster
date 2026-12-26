@@ -6,6 +6,7 @@
 const LANG = window.api.lang || 'en';
 const t = I18N.createT(LANG);
 document.documentElement.lang = LANG;
+if (window.api.embedded) document.documentElement.classList.add('embedded'); // Master UI içinde: hesap, tepsi ve güncelleme orada
 document.documentElement.dir = (I18N.LANGUAGES[LANG] || {}).dir || 'ltr';
 
 const ICONS = {
@@ -199,7 +200,7 @@ function openModal({ title, iconName, body, buttons = [], width, onMount }) {
       }
     };
     document.addEventListener('keydown', onKey);
-    back.addEventListener('mousedown', (e) => { if (e.target === back) close(null); });
+    back.addEventListener('mousedown', (e) => { if (e.target === back && !document.documentElement.classList.contains('only-form')) close(null); });
     back.appendChild(modal);
     document.body.appendChild(back);
     if (onMount) onMount(modal, close);

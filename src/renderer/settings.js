@@ -67,7 +67,7 @@ async function openSettings(s, startTab = 'general') {
     .map(([code, l]) => `<option value="${code}" ${code === LANG ? 'selected' : ''}>${esc(l.name)}</option>`).join('');
   const tabs = [
     ['general', 'gear', t('set.general')],
-    ['account', 'user', t('set.account')],
+    ...(window.api.embedded && !acct.loggedIn ? [] : [['account', 'user', t('set.account')]]),
     ['streams', 'video', t('set.streams')],
     ['about', 'bolt', t('set.about')],
   ];
@@ -77,7 +77,7 @@ async function openSettings(s, startTab = 'general') {
     <nav class="set-nav">${tabs.map(([k, ic, label]) => `<button type="button" data-tab="${k}">${icon(ic)}<span>${esc(label)}</span></button>`).join('')}</nav>
     <div class="set-pages">
       <section data-page="general">
-        <div class="field"><label>${esc(t('set.language'))}</label><select class="input" id="s-lang">${langOptions}</select>
+        <div class="field solo"><label>${esc(t('set.language'))}</label><select class="input" id="s-lang">${langOptions}</select>
           <small class="set-hint">${esc(t('set.languageHint'))}</small></div>
         <div class="field"><label>${esc(t('set.theme'))}</label>
           <div class="seg" id="s-theme">
@@ -85,12 +85,12 @@ async function openSettings(s, startTab = 'general') {
             <button type="button" data-v="light">${icon('sun')}${esc(t('set.themeLight'))}</button>
             <button type="button" data-v="system">${icon('monitor')}${esc(t('set.themeSystem'))}</button>
           </div></div>
-        <div class="section-title">${esc(t('set.startup'))}</div>
-        <label class="check"><input type="checkbox" id="s-login" ${about.openAtLogin ? 'checked' : ''}>
+        <div class="section-title solo">${esc(t('set.startup'))}</div>
+        <label class="check solo"><input type="checkbox" id="s-login" ${about.openAtLogin ? 'checked' : ''}>
           <span>${esc(t('set.openAtLogin'))}<small>${esc(t('set.openAtLoginHint'))}</small></span></label>
-        <label class="check"><input type="checkbox" id="s-min" ${s.minimizeToTray ? 'checked' : ''}>
+        <label class="check solo"><input type="checkbox" id="s-min" ${s.minimizeToTray ? 'checked' : ''}>
           <span>${esc(t('set.minTray'))}<small>${esc(t('set.minTrayHint'))}</small></span></label>
-        <label class="check"><input type="checkbox" id="s-close" ${s.closeToTray ? 'checked' : ''}>
+        <label class="check solo"><input type="checkbox" id="s-close" ${s.closeToTray ? 'checked' : ''}>
           <span>${esc(t('set.closeTray'))}<small>${esc(t('set.closeTrayHint'))}</small></span></label>
       </section>
 
@@ -107,7 +107,7 @@ async function openSettings(s, startTab = 'general') {
           <div class="acct-actions">
             <button class="btn sm" type="button" id="s-web">${icon('open')}${esc(t('acct.myAccount'))}</button>
             <span style="flex:1"></span>
-            <button class="btn sm danger" type="button" id="s-logout">${icon('logout')}${esc(t('acct.logout'))}</button>
+            <button class="btn sm danger solo" type="button" id="s-logout">${icon('logout')}${esc(t('acct.logout'))}</button>
           </div>
         </div>
       </section>
@@ -143,7 +143,7 @@ async function openSettings(s, startTab = 'general') {
         </div>
         <div class="set-hint">${esc(t('about.family'))}</div>
         <div class="acct-actions">
-          <button class="btn sm" type="button" id="s-update">${icon('refresh')}${esc(t('about.checkUpdate'))}</button>
+          <button class="btn sm solo" type="button" id="s-update">${icon('refresh')}${esc(t('about.checkUpdate'))}</button>
           <span class="about-update" id="s-update-result"></span>
         </div>
         <div class="section-title">${esc(t('about.licenses'))}</div>

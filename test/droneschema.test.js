@@ -79,3 +79,15 @@ test('oturumlar: olaylar pencerelere iletilir, yalnızca izinli işlevler çağr
   assert.strictEqual(s.state('d1'), null);
   assert.deepStrictEqual(sent[sent.length - 1], ['drone:state', { id: 'd1', state: { connected: false, linked: false } }]);
 });
+
+test('klasörler: dronlar kendi klasörlerini, kameralar kendilerininkini görür', () => {
+  const SCHEMA = require('../src/schema');
+  const lib = {
+    folders: [{ id: 'a', name: 'Bina', parentId: null }, { id: 'b', name: 'Filo', parentId: null, section: 'drones' }, { id: 'c', name: 'Saha', parentId: null }, { id: 'd', name: 'İç', parentId: 'c' }],
+    connections: [{ id: 'k1', folderId: 'a' }], drones: [{ id: 'd1', folderId: 'd' }],
+  };
+  assert.deepStrictEqual(SCHEMA.foldersFor('drones', lib).map((f) => f.id), ['b', 'c', 'd']);
+  assert.deepStrictEqual(SCHEMA.foldersFor('cameras', lib).map((f) => f.id), ['a']);
+  assert.strictEqual(DRONE.normalize({ name: 'x', folderId: 'b' }).folderId, 'b');
+  assert.strictEqual(DRONE.normalize({ name: 'x' }).folderId, null);
+});

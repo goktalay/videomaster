@@ -7,7 +7,7 @@ const FW_ICON = { ardupilot: 'upload', px4: 'upload', betaflight: 'bolt', sitl: 
 const droneBriefs = new Map(); // dronId → { connected, linked, armed, mode }
 
 // --- Dron formu ---------------------------------------------------------------------------------
-async function editDrone(drone) {
+async function editDrone(drone, folderId) {
   let d = { ...DRONE.defaults(), ...(drone || {}) };
   const cols = 3;
   const body = h(`<div class="cf"><div class="field"><label>${esc(t('dr.name'))}</label><input class="input" data-k="name" maxlength="120" placeholder="${esc(t('dr.namePh'))}"></div>
@@ -69,7 +69,7 @@ async function editDrone(drone) {
       label: t('common.save'), cls: 'primary',
       onClick: async () => {
         read();
-        const r = await window.api.saveDrone({ ...d, id: drone ? drone.id : undefined });
+        const r = await window.api.saveDrone({ ...d, id: drone ? drone.id : undefined, folderId: drone ? drone.folderId || null : folderId || null });
         if (!r.ok) { body.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); for (const k of r.invalid || []) { const i = input(k); if (i) i.classList.add('invalid'); } toast(t('cf.invalid'), { type: 'err' }); return false; }
         return r.id;
       },
@@ -143,10 +143,13 @@ function droneChip(id) {
 }
 
 function droneCard(d, data) {
-  const el = h(`<div class="card drone-card" data-id="${esc(d.id)}" style="--c:${DRONE.FW_COLOR[d.firmware] || '#22d3ee'}">
+  const where = query && d.folderId ? folderPath(d.folderId).map((f) => f.name).join(' / ') : '';
+  const el = h(`<div class="card drone-card" data-id="${esc(d.id)}" draggable="true" style="--c:${DRONE.FW_COLOR[d.firmware] || '#22d3ee'}">
     <div class="drone-art">${droneGlyph(DRONE.vehicleOf(d))}<div class="quick"><button class="icon-btn" data-a="logs" title="${esc(t('dl.title'))}">${icon('history')}</button><button class="icon-btn" data-a="edit" title="${esc(t('dr.editTitle'))}">${icon('gear')}</button><button class="icon-btn" data-a="open" title="${esc(t('common.open'))}">${icon('expand')}</button></div></div>
     <div class="conn-body"><div class="card-title">${esc(d.name)}</div><div class="card-sub">${esc(DRONE.display(d))}</div>
-      <div class="card-foot"><span class="tag proto-tag">${icon(FW_ICON[d.firmware] || 'upload')}${esc(t(`dr.o.firmware.${d.firmware}`))}</span><span class="tag">${esc(t(`dr.o.vehicleType.${DRONE.vehicleOf(d)}`))}</span><span data-chip>${droneChip(d.id)}</span></div></div></div>`);
+      <div class="card-foot"><span class="tag proto-tag">${icon(FW_ICON[d.firmware] || 'upload')}${esc(t(`dr.o.firmware.${d.firmware}`))}</span><span class="tag">${esc(t(`dr.o.vehicleType.${DRONE.vehicleOf(d)}`))}</span><span data-chip>${droneChip(d.id)}</span>${where ? `<span class="tag">${icon('folder')}${esc(where)}</span>` : ''}</div></div></div>`);
+  el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-vdm', JSON.stringify({ type: 'drone', id: d.id })); el.classList.add('dragging'); });
+  el.addEventListener('dragend', () => el.classList.remove('dragging'));
   el.ondblclick = () => window.api.openDrone(d.id);
   el.querySelector('[data-a="open"]').onclick = (e) => { e.stopPropagation(); window.api.openDrone(d.id); };
   el.querySelector('[data-a="edit"]').onclick = (e) => { e.stopPropagation(); editDrone(d); };
@@ -159,6 +162,7 @@ function droneCard(d, data) {
       { label: t('dl.title'), icon: 'history', action: () => showDroneLogs(d) },
       { label: t('fl.newFor'), icon: 'plus', action: async () => { const id = await editFlight({ droneId: d.id }, data); if (id) window.api.openFlight(id); } },
       { label: t('app.duplicate'), icon: 'copy', action: () => window.api.duplicateDrone(d.id) },
+      { label: t('app.moveToFolder'), icon: 'move', action: () => moveDialog({ type: 'drone', item: d }) },
       '-',
       { label: t('common.delete'), icon: 'trash', danger: true, action: async () => { if (await confirmBox(t('common.delete'), t('dr.deleteConfirm', { name: esc(d.name) }))) window.api.deleteDrone(d.id); } },
     ]);
@@ -257,10 +261,12 @@ function renderSection(grid, section, data, query) {
   const match = (...v) => !query || v.some((x) => String(x || '').toLowerCase().includes(query));
   const add = (label, onNew) => { const n = h(`<div class="new-card conn-new"><div class="plus">${icon('plus')}</div><div class="lbl">${esc(label)}</div></div>`); n.onclick = onNew; grid.appendChild(n); };
   if (section === 'drones') {
-    const list = data.drones.filter((d) => match(d.name, DRONE.display(d), d.firmware, d.notes)).sort((a, b) => a.name.localeCompare(b.name));
-    grid.appendChild(h(`<div class="section-title">${esc(t('sec.drones'))}${list.length ? `<span class="hint">${esc(t('dr.dblHint'))}</span>` : `<span class="hint">${esc(t('dr.emptyHint'))}</span>`}</div>`));
+    const list = data.drones.filter((d) => (query ? match(d.name, DRONE.display(d), d.firmware, d.notes) : (d.folderId || null) === currentFolder)).sort((a, b) => a.name.localeCompare(b.name));
+    const folders = foldersHere().filter((f) => (query ? match(f.name) : (f.parentId || null) === currentFolder)).sort(sortByName);
+    if (folders.length) { grid.appendChild(h(`<div class="section-title">${esc(t('app.folders'))}</div>`)); for (const f of folders) grid.appendChild(folderCard(f)); }
+    grid.appendChild(h(`<div class="section-title">${esc(t('sec.drones'))}${list.length ? `<span class="hint">${esc(t('dr.dblHint'))}</span>` : data.drones.length ? '' : `<span class="hint">${esc(t('dr.emptyHint'))}</span>`}</div>`));
     for (const d of list) grid.appendChild(droneCard(d, data));
-    if (!query) add(t('dr.newTitle'), () => editDrone(null));
+    if (!query) add(t('dr.newTitle'), () => editDrone(null, currentFolder));
   } else if (section === 'missions') {
     const list = (data.missions || []).filter((m) => match(m.name, m.vehicle)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     grid.appendChild(h(`<div class="section-title">${esc(t('sec.missions'))}${list.length ? `<span class="hint">${esc(t('ms.dblHint'))}</span>` : `<span class="hint">${esc(t('ms.emptyHint'))}</span>`}</div>`));

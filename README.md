@@ -48,7 +48,7 @@ Desteklenen modeller: **CPDD075CCT**, **Skydroid C10 / C10 Pro, C12, C13, C20**.
 
 ## Dronlar ve uçuşlar
 
-Ana ekran **Kameralar**, **Dronlar** ve **Uçuşlar** bölümlerine ayrılır. Dronlar bölümünde uçuş kontrolcüsüne seri port, TCP,
+Ana ekran **Kameralar**, **Dronlar** ve **Uçuşlar** bölümlerine ayrılır. Dronlar da kameralar gibi klasörlere konur (sürükle-bırak, iç içe) ve klasörleriyle senkronlanır. Dronlar bölümünde uçuş kontrolcüsüne seri port, TCP,
 UDP ya da UDPIN ile bağlanılır (ArduPilot, PX4, SITL): parametre ağacı (Türkçe açıklamalarla), motor testi, kalibrasyonlar,
 telemetri grafikleri ve aranabilir haberleşme günlüğü. Görevler bölümünde harita üzerinde görev planlanır (QGroundControl .plan ve Mission Planner .waypoints uyumlu). Uçuşlar bölümünde dron ve kamera birlikte izlenir: 3B harita, kamera
 yerleşimleri ve HUD. Ayrıntı: [docs/dronlar-ve-ucuslar.md](docs/dronlar-ve-ucuslar.md).
@@ -124,6 +124,10 @@ Yeni bir akış ayarı eklemek için `src/schema.js` içindeki `FIELDS` listesin
 ### Mastertool sunucusu
 
 Hesap uçları `src/account.js` başındaki sabitlerdedir: `APP_API = '/api/vm'`, `APP_CODE = 'vm'`, şifreleme bilgisi `ENC_INFO = 'vdm-enc-v1'`, adres `mastertool.download` (Video Master'ın kendi sitesi yok; tanıtım sayfası `mastertool.download/video-master`). Sunucu tarafı `goktalay/hepgo` › `central/sshmaster_server` içinde `TOOLS['vm']` kaydıdır.
+
+### Master UI içinde
+
+Master UI'nin Kameralar ve Dronlar widget'ları bu kaynağı kendi içinde çalıştırır: `global.VDM_EMBED` tanımlıysa ana pencere, tepsi, güncelleme ve giriş ekranı açılmaz; pencereler widget'tan gelen isteklerle (`src/main.js` › `embedCalls`) açılır. Burada yapılan değişiklik Master UI deposunda `node scripts/vm-copy.js` ile alınır.
 
 ## Exe derleme
 

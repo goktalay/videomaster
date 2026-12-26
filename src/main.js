@@ -17,15 +17,19 @@ const { createModels } = require('./vision/models');
 
 // Arayüz dili: ayarlarda seçilen ya da sistem dili (desteklenmiyorsa İngilizce)
 let t = I18N.createT('en');
-const currentLang = () => (store && store.settings.language) || I18N.resolveLanguage(app.getLocale());
+const currentLang = () => (EMBED && EMBED.lang) || (store && store.settings.language) || I18N.resolveLanguage(app.getLocale());
 function applyLanguage() { t = I18N.createT(currentLang()); }
 
 const APP_NAME = 'Video Master';
+// Master UI içinde çalışırken (bkz. embed.js) onun verdiği bağlantı; tek başına çalışırken null.
+// Bu durumda giriş penceresi, tepsi ve kendi güncellemesi yoktur; pencereler Master UI'nin widget'larından açılır.
+const EMBED = global.VDM_EMBED || null;
+const APP_VERSION = EMBED ? EMBED.version : app.getVersion();
 // Ses, kullanıcı tıklaması beklenmeden başlayabilsin (akış penceresi açılınca oynatılır)
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Yapay görü (WASM) birden çok iş parçacığı kullanabilsin
 app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
-const ICON = path.join(__dirname, '..', 'build', 'icon.png');
+const ICON = EMBED ? EMBED.icon : path.join(__dirname, '..', 'build', 'icon.png');
 const userDir = (...p) => path.join(app.getPath('userData'), ...p);
 
 // Kart küçük resimleri: vdm://thumb/<bağlantıId>
@@ -34,6 +38,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'vdm', privileges: { standard: t
 // ffmpeg: kurulumla gelen (asar dışına açılmış) ikili; VDM_FFMPEG ile başka bir derleme kullanılabilir
 function ffmpegPath() {
   if (process.env.VDM_FFMPEG) return process.env.VDM_FFMPEG;
+  if (EMBED) return EMBED.ffmpegFile;
   try { return String(require('ffmpeg-static') || '').replace('app.asar', 'app.asar.unpacked'); } catch { return 'ffmpeg'; }
 }
 const caps = { version: '', hwaccels: [], protocols: [] };
@@ -157,6 +162,7 @@ function publicStore() {
 }
 
 function broadcast(channel, data) {
+  if (EMBED) embedTouch();
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, data);
 }
 function broadcastStore() {
@@ -180,7 +186,7 @@ function initAccount() {
     onSharedLogin: (r) => enterApp(r.backupFile),
     onSharedLogout: () => sharedLogout(),
     userDataDir: app.getPath('userData'),
-    appVersion: app.getVersion(),
+    appVersion: APP_VERSION,
     encrypt,
     decrypt,
     // Senkron katmanı bağlantıları şifreleri çözülmüş görür (blob uçtan uca şifrelenir)
@@ -223,14 +229,14 @@ function initAccount() {
       return file;
     },
     onStatus: (st) => broadcast('account:status', st),
-    onSessionExpired: (code) =>
-      showLogin(t(code === 'app_disabled' ? 'auth.errAppDisabled' : code === 'wrong_app' ? 'auth.errWrongApp' : 'auth.errSessionExpired')),
-    onUpdate: (info) => mainWindow && mainWindow.webContents.send('app:update', info),
+    onSessionExpired: (code) => EMBED ? embedTouch() : showLogin(t(code === 'app_disabled' ? 'auth.errAppDisabled' : code === 'wrong_app' ? 'auth.errWrongApp' : 'auth.errSessionExpired')),
+    onUpdate: (info) => !EMBED && mainWindow && mainWindow.webContents.send('app:update', info),
   });
 }
 
 // Giriş tamam (şifreyle ya da ortak oturumla): ana pencereyi aç, giriş penceresini kapat
 function enterApp(backupFile) {
+  if (EMBED) { broadcastStore(); account.start(); return; }
   loginNotice = null;
   pendingLogout = false;
   const fresh = !mainWindow;
@@ -252,6 +258,7 @@ let pendingLogout = false;
 function sharedLogout() {
   if (pendingLogout) return;
   account.endLocal('signed_out_elsewhere');
+  if (EMBED) return;   // kameralar ve dronlar bu bilgisayarda kullanılmaya devam eder
   const notice = t('auth.signedOutElsewhere');
   if (!anyBusy()) return showLogin(notice);
   pendingLogout = true;
@@ -307,15 +314,16 @@ function createMainWindow() {
   mainWindow.setMenuBarVisibility(false);
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.on('minimize', (e) => {
-    if (!store.settings.minimizeToTray) return;
+    if (EMBED || !store.settings.minimizeToTray) return;
     e.preventDefault();
     hideToTray();
   });
   mainWindow.on('close', (e) => {
-    if (store.settings.closeToTray && !isQuitting) {
+    if (!EMBED && store.settings.closeToTray && !isQuitting) {
       e.preventDefault();
       return hideToTray();
     }
+    if (EMBED) return;   // kayıt pencereden bağımsız sürer
     if (anyBusy() && !isQuitting && !mainWindow.forceClose) {
       const choice = dialog.showMessageBoxSync(mainWindow, {
         type: 'question', buttons: [t('main.closeAnyway'), t('common.cancel')], defaultId: 1, cancelId: 1, title: APP_NAME, message: t('main.closeRecording'),
@@ -326,6 +334,7 @@ function createMainWindow() {
   mainWindow.on('show', destroyTray);
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (EMBED) { for (const [id, s] of sessions) if (s.running && s.origin === 'card' && !s.rec.wanted && !fullWindows(id).length) s.stop().catch(() => {}); return; }
     // Ana pencere kapanınca akış pencereleri de kapanır (uygulama biter)
     for (const w of viewers.values()) { w.forceClose = true; w.destroy(); }
   });
@@ -383,7 +392,7 @@ function destroyTray() {
 
 // Tepsiden, Master Tool tepsi uygulamasından ya da ikinci kez çalıştırılınca: gizli/simge durumundaki pencereyi göster
 function showMainWindow() {
-  if (!account || (!account.isLoggedIn() && !pendingLogout)) {
+  if (!EMBED && (!account || (!account.isLoggedIn() && !pendingLogout))) {
     if (!loginWindow) return showLogin(loginNotice);
     if (loginWindow.isMinimized()) loginWindow.restore();
     loginWindow.show();
@@ -396,8 +405,11 @@ function showMainWindow() {
   mainWindow.focus();
 }
 
+// Tek başına çalışırken oturum gerekir; Master UI içinde kayıtlar bu bilgisayarda girişsiz de kullanılır
+const mayOpen = () => !!EMBED || !!(account && account.isLoggedIn());
+
 function openViewer(id) {
-  if (!account || !account.isLoggedIn()) return;
+  if (!mayOpen()) return;
   const c = getConn(id);
   if (!c) return;
   const existing = viewers.get(id);
@@ -465,6 +477,7 @@ function getSession(id) {
   s.on('state', (st) => {
     broadcast('stream:state', st);
     if (st.state === 'idle' || st.state === 'error') saveThumb(id);
+    if (EMBED && st.state === 'playing') setTimeout(() => saveThumb(id), 3000);   // widget'taki küçük resim izlerken de gelir
   });
   s.on('stats', (st) => broadcast('stream:stats', st));
   s.on('frame', (frame) => deliverFrame(id, frame));
@@ -503,6 +516,7 @@ function fullWindows(id) {
 
 async function playSession(id, origin) {
   if (!getConn(id)) return null;
+  await needFfmpeg(id);
   const s = getSession(id);
   if (origin === 'card') s.origin = 'card';
   else if (!s.running) s.origin = 'viewer';
@@ -541,6 +555,7 @@ async function saveThumb(id) {
     await fs.promises.mkdir(userDir('thumbs'), { recursive: true });
     await fs.promises.writeFile(thumbPath(id), frame);
     broadcast('thumb:changed', { id, v: Date.now() });
+    if (EMBED) embedTouch();
   } catch { /* küçük resim isteğe bağlı */ }
 }
 
@@ -595,7 +610,7 @@ function registerThumbProtocol() {
 // ---------------------------------------------------------------------------
 // IPC — hesap
 // ---------------------------------------------------------------------------
-ipcMain.handle('account:state', () => ({ ...account.state(), notice: loginNotice, appVersion: app.getVersion() }));
+ipcMain.handle('account:state', () => ({ ...account.state(), notice: loginNotice, appVersion: APP_VERSION }));
 
 ipcMain.handle('account:login', async (_e, { email, password, remember }) => {
   try {
@@ -644,12 +659,12 @@ ipcMain.handle('account:openWeb', (_e, page) => {
 
 // Windows oturumu açılınca başlat (yalnız paketlenmiş uygulamada; geliştirmede electron.exe kaydedilmesin)
 function applyOpenAtLogin() {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || EMBED) return;
   app.setLoginItemSettings({ openAtLogin: !!store.settings.openAtLogin, args: ['--hidden'] });
 }
 
 ipcMain.handle('app:about', () => ({
-  version: app.getVersion(),
+  version: APP_VERSION,
   electron: process.versions.electron,
   chrome: process.versions.chrome,
   ffmpeg: caps.version,
@@ -675,7 +690,8 @@ ipcMain.handle('app:openLicenses', () => {
   return shell.openExternal('https://www.electronjs.org/docs/latest#license');
 });
 ipcMain.on('app:lang', (e) => { e.returnValue = currentLang(); });
-ipcMain.on('app:version', (e) => { e.returnValue = app.getVersion(); });
+ipcMain.on('app:version', (e) => { e.returnValue = APP_VERSION; });
+ipcMain.on('app:embedded', (e) => { e.returnValue = !!EMBED; });
 ipcMain.handle('app:showMain', () => showMainWindow());
 ipcMain.handle('app:copy', (_e, text) => clipboard.writeText(String(text || '')));
 
@@ -728,7 +744,7 @@ ipcMain.handle('connection:save', (_e, form) => saveConnection(form || {}));
 // Düzenleme formu için: gizli alanlar dışında tüm alanlar (şifre yerine "kayıtlı" bilgisi)
 ipcMain.handle('connection:get', (_e, id) => { const c = getConn(id); return c ? publicConn(c) : null; });
 
-ipcMain.handle('connection:delete', async (_e, id) => {
+function deleteConnection(id) {
   closeViewer(id);
   dropSession(id);
   store.connections = store.connections.filter((c) => c.id !== id);
@@ -736,7 +752,8 @@ ipcMain.handle('connection:delete', async (_e, id) => {
   saveStore();
   broadcastStore();
   fs.promises.rm(thumbPath(id), { force: true }).catch(() => {});
-});
+}
+ipcMain.handle('connection:delete', (_e, id) => deleteConnection(id));
 
 ipcMain.handle('connection:duplicate', (_e, id) => {
   const c = getConn(id);
@@ -771,6 +788,8 @@ ipcMain.handle('connection:test', async (_e, form) => {
   s.on('error', () => {});
   let frame = null;
   s.on('frame', (f) => { frame = f; });
+  await needFfmpeg();
+  s.deps.hwaccels = caps.hwaccels;
   const limit = (c.timeout + 15) * 1000;
   try {
     await s.start('card');
@@ -789,17 +808,18 @@ ipcMain.handle('connection:test', async (_e, form) => {
   }
 });
 
-ipcMain.handle('folder:save', (_e, { id, name, parentId }) => {
+function saveFolder({ id, name, parentId, section }) {
   let f = id ? store.folders.find((x) => x.id === id) : null;
   if (!f) {
-    f = { id: uid(), parentId: parentId || null };
+    f = { id: uid(), parentId: parentId || null, ...(section === 'drones' ? { section } : {}) };
     store.folders.push(f);
   }
   f.name = String(name).trim();
   saveStore();
   broadcastStore();
   return f.id;
-});
+}
+ipcMain.handle('folder:save', (_e, f) => saveFolder(f || {}));
 
 ipcMain.handle('folder:move', (_e, { id, parentId }) => {
   let p = parentId;
@@ -814,15 +834,17 @@ ipcMain.handle('folder:move', (_e, { id, parentId }) => {
   return true;
 });
 
-ipcMain.handle('folder:delete', (_e, id) => {
+function deleteFolder(id) {
   const f = store.folders.find((x) => x.id === id);
   if (!f) return;
   for (const c of store.connections) if (c.folderId === id) c.folderId = f.parentId || null;
+  for (const d of store.drones) if (d.folderId === id) d.folderId = f.parentId || null;
   for (const sub of store.folders) if (sub.parentId === id) sub.parentId = f.parentId || null;
   store.folders = store.folders.filter((x) => x.id !== id);
   saveStore();
   broadcastStore();
-});
+}
+ipcMain.handle('folder:delete', (_e, id) => deleteFolder(id));
 
 // Görünüm ayarları (panel boyutları vb.) sessizce kaydedilir, yayınlanmaz ve senkronlanmaz
 const QUIET_SETTINGS = ['mapSource', 'mapTerrain', 'mapScene', 'cesiumToken', 'flightGlobe', 'flightHudStyle', 'flightTm', 'missionView', 'missionDrone', 'msDefaultsOpen', 'flightTakeoffAlt', 'flightTilt', 'flightFlat', 'flightOpsFolded', 'flightHud', 'flightFollow', 'flightStyle', 'flightTerrain', 'droneLogOpen', 'droneSideOpen', 'droneLogHeight', 'droneSideWidth', 'droneModule', 'section', 'visionModels', 'panelTab', 'panelOpen', 'panelWidth', 'bottomOpen', 'bottomHeight', 'infoWidth', 'chartRange', 'cardSize', 'openAtLogin', 'minimizeToTray', 'closeToTray', 'trayHintShown', 'recordDir'];
@@ -911,10 +933,22 @@ ipcMain.handle('stream:saveFrame', async (_e, id) => {
 });
 
 // Kayıt
-ipcMain.handle('rec:start', async (_e, id) => {
+// Görüntü çözücü (FFmpeg) Master UI'de ilk kullanımda indirilir; inene dek akış "bağlanıyor" görünür
+let ffmpegWait = null;
+async function needFfmpeg(id) {
+  if (!EMBED || process.env.VDM_FFMPEG || fs.existsSync(EMBED.ffmpegFile)) return;
+  if (id) broadcast('stream:state', { ...getSession(id).snapshot(), state: 'connecting', running: true });
+  if (!ffmpegWait) ffmpegWait = EMBED.ffmpeg().then(() => detectCaps()).finally(() => { ffmpegWait = null; });
+  try { await ffmpegWait; } catch { /* inmedi: oturum kendi hatasını gösterir */ }
+  const s = id && sessions.get(id); if (s) s.deps.hwaccels = caps.hwaccels;
+}
+async function recordStart(id) {
   if (!getConn(id)) return null;
-  const s = getSession(id);
-  return s.startRecording();
+  await needFfmpeg(id);
+  return getSession(id).startRecording();
+}
+ipcMain.handle('rec:start', async (_e, id) => {
+  return recordStart(id);
 });
 ipcMain.handle('rec:stop', async (_e, id) => {
   const s = sessions.get(id);
@@ -989,6 +1023,7 @@ function droneEmit(channel, payload) {
   }
   const targets = [droneWindows.get(payload.id), ...store.flights.filter((f) => f.droneId === payload.id).map((f) => flightWindows.get(f.id)), replays.has(payload.id) ? flightWindows.get(payload.id) : null];
   for (const w of targets) if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
+  if (EMBED && channel === 'drone:state') embedTouch();
   if (channel === 'drone:state' && !replays.has(payload.id) && mainWindow && !mainWindow.isDestroyed()) {
     const st = payload.state || {};
     mainWindow.webContents.send('drone:brief', { id: payload.id, connected: !!st.connected, linked: !!st.linked, armed: !!st.armed, mode: st.mode || '', error: st.error || null });
@@ -1026,7 +1061,7 @@ function saveDrone(form) {
   const bad = DRONE.validate(d);
   if (bad.length) return { ok: false, invalid: bad };
   const id = prev ? prev.id : uid();
-  const next = { ...d, id, createdAt: prev ? prev.createdAt : Date.now() };
+  const next = { ...d, id, folderId: form.folderId !== undefined ? form.folderId || null : (prev && prev.folderId) || null, createdAt: prev ? prev.createdAt : Date.now() };
   if (prev) store.drones[store.drones.indexOf(prev)] = next; else store.drones.push(next);
   saveStore();
   broadcastStore();
@@ -1041,7 +1076,7 @@ function saveDrone(form) {
 }
 
 function openSubWindow(map, id, page, title, size) {
-  if (!account || !account.isLoggedIn()) return;
+  if (!mayOpen()) return;
   const existing = map.get(id);
   if (existing && !existing.isDestroyed()) { if (existing.isMinimized()) existing.restore(); existing.focus(); return existing; }
   const win = new BrowserWindow({ width: size[0], height: size[1], minWidth: 1000, minHeight: 640, backgroundColor: windowBg(), title: `${title} — ${APP_NAME}`, icon: ICON, autoHideMenuBar: true, webPreferences });
@@ -1084,7 +1119,8 @@ function openFlight(id) {
 
 ipcMain.handle('drone:save', (_e, form) => saveDrone(form || {}));
 ipcMain.handle('drone:get', (_e, id) => getDrone(id));
-ipcMain.handle('drone:delete', async (_e, id) => {
+ipcMain.handle('drone:move', (_e, { id, folderId }) => { const d = store.drones.find((x) => x.id === id); if (d) d.folderId = folderId || null; saveStore(); broadcastStore(); });
+function deleteDrone(id) {
   const d = getDrone(id);
   if (!d) return;
   const w = droneWindows.get(id);
@@ -1094,7 +1130,8 @@ ipcMain.handle('drone:delete', async (_e, id) => {
   for (const f of store.flights) if (f.droneId === id) f.droneId = null;
   saveStore();
   broadcastStore();
-});
+}
+ipcMain.handle('drone:delete', (_e, id) => deleteDrone(id));
 ipcMain.handle('drone:duplicate', (_e, id) => {
   const d = getDrone(id);
   if (!d) return;
@@ -1318,8 +1355,8 @@ function modelsDir() {
   if (process.env.VDM_MODELS) return process.env.VDM_MODELS;
   if (modelsDirCache) return modelsDirCache;
   const candidates = [];
-  if (process.env.PORTABLE_EXECUTABLE_DIR) candidates.push(path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'VideoMaster-models'));
-  if (app.isPackaged) candidates.push(path.join(path.dirname(process.execPath), 'models'));
+  if (process.env.PORTABLE_EXECUTABLE_DIR && !EMBED) candidates.push(path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'VideoMaster-models'));
+  if (app.isPackaged && !EMBED) candidates.push(path.join(path.dirname(process.execPath), 'models'));
   candidates.push(userDir('models'));
   for (const d of candidates) {
     try { fs.mkdirSync(d, { recursive: true }); fs.accessSync(d, fs.constants.W_OK); const probe = path.join(d, '.w'); fs.writeFileSync(probe, ''); fs.rmSync(probe); modelsDirCache = d; return d; } catch { /* yazılamıyor: sıradaki */ }
@@ -1446,7 +1483,7 @@ ipcMain.on('cam:hold', (_e, { id, cmd, args }) => {
 });
 
 // ---------------------------------------------------------------------------
-app.setAppUserModelId('com.videomaster.app');
+app.setAppUserModelId(EMBED ? EMBED.appId : 'com.videomaster.app');
 
 app.on('web-contents-created', (_e, wc) => {
   wc.setWindowOpenHandler(({ url }) => {
@@ -1456,8 +1493,81 @@ app.on('web-contents-created', (_e, wc) => {
   wc.on('will-navigate', (e) => e.preventDefault());
 });
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
+// ---------------------------------------------------------------------------
+// Master UI içinde çalışma: widget'lara özet verir, onlardan gelen istekleri yapar, boşta kalınca kapanır
+// ---------------------------------------------------------------------------
+let embedTimer = null; let embedLast = ''; let embedActive = Date.now(); let formWindow = null;
+function embedTouch() { if (!embedTimer) embedTimer = setTimeout(() => { embedTimer = null; embedBrief(); }, 120); }
+function embedBrief() {
+  if (!store || !account) return;
+  const acc = account.state();
+  const folders = (kind) => SCHEMA.foldersFor(kind, store).map((f) => ({ id: f.id, name: f.name, parentId: f.parentId || null }));
+  const thumb = (id) => { try { return Math.round(fs.statSync(thumbPath(id)).mtimeMs); } catch { return 0; } };
+  const v = {
+    account: { loggedIn: acc.loggedIn, state: acc.state, error: acc.error, sync: acc.syncEnabled },
+    cams: { folders: folders('cameras'), list: store.connections.map((c) => { const p = SCHEMA.normalize(plainConn(c)); const s = sessions.get(c.id); return { id: c.id, name: c.name, folderId: c.folderId || null, sub: SCHEMA.displayUrl(p), color: c.color || (SCHEMA.PROTOCOLS[c.protocol] || SCHEMA.PROTOCOLS.rtsp).color, state: s && s.running ? s.state : 'idle', rec: !!(s && s.rec.wanted), open: viewers.has(c.id), thumb: thumb(c.id) }; }) },
+    drones: { folders: folders('drones'), list: store.drones.map((d) => { const st = droneSessions && droneSessions.state(d.id); return { id: d.id, name: d.name, folderId: d.folderId || null, sub: DRONE.display(d), kind: DRONE.vehicleOf(d), color: DRONE.FW_COLOR[d.firmware] || '', connected: !!(st && st.connected), linked: !!(st && st.linked), armed: !!(st && st.armed), mode: (st && st.linked && st.mode) || '', open: droneWindows.has(d.id) }; }) },
+  };
+  const text = JSON.stringify(v);
+  if (text !== embedLast) { embedLast = text; EMBED.post('brief', v); }
+}
+const embedBusy = () => BrowserWindow.getAllWindows().length > 0 || anyBusy() || !!ffmpegWait || !!formWindow || account.state().state === 'syncing';
+// Ekleme / düzenleme / taşıma: kütüphane sayfasının yalnız o penceresi gösterilir
+function openForm({ kind, what, id, folderId }) {
+  if (formWindow && !formWindow.isDestroyed()) formWindow.destroy();
+  const size = what === 'move' ? [520, 300] : kind === 'drone' ? [800, 720] : [860, 800];
+  const area = require('electron').screen.getDisplayNearestPoint(require('electron').screen.getCursorScreenPoint()).workArea;
+  const width = Math.min(size[0], area.width - 20); const height = Math.min(size[1], area.height - 20);
+  const w = formWindow = new BrowserWindow({ width, height, x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 2), minWidth: 420, minHeight: 260, backgroundColor: windowBg(), title: APP_NAME, icon: ICON, autoHideMenuBar: true, webPreferences });
+  w.setMenuBarVisibility(false);
+  w.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { form: kind, what: what || 'edit', id: id || '', folder: folderId || '' } });
+  w.on('closed', () => { if (formWindow === w) formWindow = null; });
+}
+const embedCalls = {
+  open: ({ kind, id }) => (kind === 'drone' ? openDrone(id) : openViewer(id)),
+  form: openForm,
+  library: ({ section }) => { store.settings.section = section; saveStore({ sync: false }); const fresh = !mainWindow; showMainWindow(); if (!fresh) mainWindow.webContents.send('app:section', section); },
+  remove: ({ kind, id }) => (kind === 'drone' ? deleteDrone(id) : deleteConnection(id)),
+  folder: ({ kind, id, name, parentId }) => saveFolder({ id, name, parentId, section: kind === 'drone' ? 'drones' : '' }),
+  unfolder: ({ id }) => deleteFolder(id),
+  rec: ({ id, on }) => (on ? recordStart(id) : sessions.has(id) ? sessions.get(id).stopRecording() : null),
+  stop: ({ id }) => (sessions.has(id) ? sessions.get(id).stop() : null),
+  sync: async () => { if (!account.isLoggedIn()) { await account.loginWithShared(); if (account.isLoggedIn()) await account.start(); } else await account.syncNow(); },
+  lang: ({ lang }) => { if (EMBED.lang === lang) return; EMBED.lang = lang; applyLanguage(); if (mainWindow) mainWindow.webContents.reload(); },
+};
+async function startEmbedded() {
+  registerThumbProtocol();
+  loadStore();
+  initAccount();
+  EMBED.onCall(async (name, args) => { embedActive = Date.now(); if (!Object.prototype.hasOwnProperty.call(embedCalls, name)) throw new Error('unknown'); const r = await embedCalls[name](args || {}); embedTouch(); return typeof r === 'object' ? null : r; });
+  embedBrief();
+  if (fs.existsSync(ffmpegPath())) detectCaps();
+  fs.promises.rm(userDir('tmp'), { recursive: true, force: true }).catch(() => {});
+  account.sharedEndedWhileClosed();
+  if (!account.isLoggedIn()) await account.loginWithShared().catch(() => {});
+  account.watchShared();
+  if (account.isLoggedIn()) await account.start();
+  embedTouch();
+  setInterval(() => { if (embedBusy()) embedActive = Date.now(); else if (Date.now() - embedActive > EMBED.idleMs) app.quit(); }, 1000);
+}
+
+const gotLock = !!EMBED || app.requestSingleInstanceLock();
+if (EMBED) {
+  app.on('before-quit', () => { isQuitting = true; });
+  app.on('window-all-closed', () => {});   // widget'lar için açık kalır, boşta kalınca kendiliğinden kapanır
+  let ended = false;
+  app.on('will-quit', (e) => {
+    if (ended) return;
+    ended = true;
+    if (account) account.stopShared();
+    if (saveTimer) { clearTimeout(saveTimer); writeStore(); }
+    if (droneSessions) droneSessions.closeAll();
+    if (!sessions.size) return;
+    e.preventDefault();
+    Promise.all([...sessions.values()].map((s) => s.stop().catch(() => {}))).finally(() => app.exit(0));   // ikinci quit() burada kapanmıyor; kayıtlar yukarıda yazıldı
+  });
+  app.whenReady().then(startEmbedded);
+} else if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', showMainWindow);
@@ -1499,7 +1609,7 @@ if (!gotLock) {
     if (finishing || !sessions.size) return;
     finishing = true;
     e.preventDefault();
-    Promise.all([...sessions.values()].map((s) => s.stop().catch(() => {}))).finally(() => { sessions.clear(); app.quit(); });
+    Promise.all([...sessions.values()].map((s) => s.stop().catch(() => {}))).finally(() => { if (saveTimer) { clearTimeout(saveTimer); writeStore(); } app.exit(0); });   // burada yeniden quit() süreci açık bırakıyordu
   });
 
   app.on('window-all-closed', () => {

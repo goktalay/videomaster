@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   // arayüz dili (açılışta senkron alınır ki ilk çizim doğru dilde olsun)
   lang: ipcRenderer.sendSync('app:lang'),
   version: ipcRenderer.sendSync('app:version'),
+  embedded: ipcRenderer.sendSync('app:embedded'), // Master UI içinde çalışıyor
 
   // Mastertool hesabı ve senkron
   accountState: () => ipcRenderer.invoke('account:state'),
@@ -22,6 +23,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteRemoteLibrary: () => ipcRenderer.invoke('account:deleteRemote'),
   openWeb: (page) => ipcRenderer.invoke('account:openWeb', page), // 'forgot' | 'register' | 'account'
   onAccountStatus: on('account:status'),
+  onSection: on('app:section'),
   onUpdateAvailable: on('app:update'),
   onLibraryBackup: on('account:backup'),
   openMastertool: () => ipcRenderer.invoke('app:openMastertool'),
@@ -41,6 +43,7 @@ contextBridge.exposeInMainWorld('api', {
   getConnection: (id) => ipcRenderer.invoke('connection:get', id),
   deleteConnection: (id) => ipcRenderer.invoke('connection:delete', id),
   duplicateConnection: (id) => ipcRenderer.invoke('connection:duplicate', id),
+  moveDrone: (id, folderId) => ipcRenderer.invoke('drone:move', { id, folderId }),
   moveConnection: (id, folderId) => ipcRenderer.invoke('connection:move', { id, folderId }),
   openConnection: (id) => ipcRenderer.invoke('connection:open', id),
   testConnection: (form) => ipcRenderer.invoke('connection:test', form),

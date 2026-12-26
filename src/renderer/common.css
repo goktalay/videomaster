@@ -247,3 +247,11 @@ small.hint { color: var(--text-3); font-size: 11.5px; }
 .num-slider input[type=range] { flex: 1; min-width: 48px; accent-color: var(--accent); height: 20px; }
 .num-slider > .unit-wrap, .num-slider > input[type=number] { flex: none; width: 108px; }
 .num-slider > .unit-wrap .input { width: 100%; }
+
+/* Master UI içinde çalışırken: tek başına uygulamaya ait seçenekler gizlenir */
+.embedded .solo, .embedded .mtk-mt, .embedded #updateBar { display: none; }
+/* Widget'tan açılan küçük form penceresi */
+.only-form .app { display: none; }
+.only-form .modal-backdrop { padding: 0; background: var(--bg); backdrop-filter: none; align-items: stretch; justify-content: stretch; place-items: stretch; }
+.only-form .modal-backdrop .modal { width: 100% !important; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; animation: none; display: flex; flex-direction: column; }
+.only-form .modal .body { flex: 1; overflow: auto; align-content: start; }
