@@ -127,7 +127,7 @@ Hesap uçları `src/account.js` başındaki sabitlerdedir: `APP_API = '/api/vm'`
 
 ### Master UI içinde
 
-Master UI'nin Kameralar ve Dronlar widget'ları bu kaynağı kendi içinde çalıştırır: `global.VDM_EMBED` tanımlıysa ana pencere, tepsi, güncelleme ve giriş ekranı açılmaz; pencereler widget'tan gelen isteklerle (`src/main.js` › `embedCalls`) açılır. Burada yapılan değişiklik Master UI deposunda `node scripts/vm-copy.js` ile alınır.
+Master UI'nin Kameralar, Dronlar ve Uçuşlar widget'ları bu kaynağı kendi içinde çalıştırır: `global.VDM_EMBED` tanımlıysa ana pencere, tepsi, güncelleme ve giriş ekranı açılmaz; pencereler widget'tan gelen isteklerle (`src/main.js` › `embedCalls`) açılır. Burada yapılan değişiklik Master UI deposunda `node scripts/vm-copy.js` ile alınır.
 
 ## Exe derleme
 

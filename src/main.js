@@ -1107,6 +1107,7 @@ function openFlight(id) {
     win.flightBound = true;
     win.on('closed', () => {
       flightWindows.delete(id);
+      if (EMBED) embedTouch();
       if (f.droneId) releaseDrone(f.droneId);
       replays.delete(id);
       // Kamera akışı yalnızca bu uçuş için açıldıysa durdurulur
@@ -1184,13 +1185,14 @@ function saveFlight(form) {
 }
 ipcMain.handle('flight:save', (_e, form) => saveFlight(form || {}));
 ipcMain.handle('flight:get', (_e, id) => getFlight(id));
-ipcMain.handle('flight:delete', (_e, id) => {
+function deleteFlight(id) {
   const w = flightWindows.get(id);
   if (w && !w.isDestroyed()) w.destroy();
   store.flights = store.flights.filter((x) => x.id !== id);
   saveStore();
   broadcastStore();
-});
+}
+ipcMain.handle('flight:delete', (_e, id) => deleteFlight(id));
 ipcMain.handle('flight:open', (_e, id) => openFlight(id));
 
 // ---- Görevler: plan kayıtları, düzenleyici penceresi, dosya içe/dışa aktarma, araca yükleme / araçtan okuma ----
@@ -1505,8 +1507,10 @@ function embedBrief() {
   const thumb = (id) => { try { return Math.round(fs.statSync(thumbPath(id)).mtimeMs); } catch { return 0; } };
   const v = {
     account: { loggedIn: acc.loggedIn, state: acc.state, error: acc.error, sync: acc.syncEnabled },
-    cams: { folders: folders('cameras'), list: store.connections.map((c) => { const p = SCHEMA.normalize(plainConn(c)); const s = sessions.get(c.id); return { id: c.id, name: c.name, folderId: c.folderId || null, sub: SCHEMA.displayUrl(p), color: c.color || (SCHEMA.PROTOCOLS[c.protocol] || SCHEMA.PROTOCOLS.rtsp).color, state: s && s.running ? s.state : 'idle', rec: !!(s && s.rec.wanted), open: viewers.has(c.id), thumb: thumb(c.id) }; }) },
+    cams: { folders: folders('cameras'), list: store.connections.map((c) => { const p = SCHEMA.normalize(plainConn(c)); const s = sessions.get(c.id); return { id: c.id, name: c.name, folderId: c.folderId || null, sub: SCHEMA.displayUrl(p), color: c.color || (SCHEMA.PROTOCOLS[c.protocol] || SCHEMA.PROTOCOLS.rtsp).color, state: s && s.running ? s.state : 'idle', rec: !!(s && s.rec.wanted), recOn: !!(s && s.rec.wanted && s.rec.size > 0), open: viewers.has(c.id), thumb: thumb(c.id) }; }) },
     drones: { folders: folders('drones'), list: store.drones.map((d) => { const st = droneSessions && droneSessions.state(d.id); return { id: d.id, name: d.name, folderId: d.folderId || null, sub: DRONE.display(d), kind: DRONE.vehicleOf(d), color: DRONE.FW_COLOR[d.firmware] || '', connected: !!(st && st.connected), linked: !!(st && st.linked), armed: !!(st && st.armed), mode: (st && st.linked && st.mode) || '', open: droneWindows.has(d.id) }; }) },
+    // Uçuşlar: dron + kamera; dronu silinmiş uçuş açılamaz, düzenlenip yeni dron seçilir
+    flights: { folders: [], list: store.flights.map((f) => { const d = getDrone(f.droneId); const c = f.cameraId && getConn(f.cameraId); const st = d && droneSessions && droneSessions.state(d.id); return { id: f.id, name: f.name, folderId: null, sub: [d && d.name, c && c.name].filter(Boolean).join(' · '), color: '', gone: !d, connected: !!(st && st.connected), linked: !!(st && st.linked), armed: !!(st && st.armed), mode: (st && st.linked && st.mode) || '', open: flightWindows.has(f.id) }; }) },
   };
   const text = JSON.stringify(v);
   if (text !== embedLast) { embedLast = text; EMBED.post('brief', v); }
@@ -1515,7 +1519,7 @@ const embedBusy = () => BrowserWindow.getAllWindows().length > 0 || anyBusy() ||
 // Ekleme / düzenleme / taşıma: kütüphane sayfasının yalnız o penceresi gösterilir
 function openForm({ kind, what, id, folderId }) {
   if (formWindow && !formWindow.isDestroyed()) formWindow.destroy();
-  const size = what === 'move' ? [520, 300] : kind === 'drone' ? [800, 720] : [860, 800];
+  const size = what === 'move' ? [520, 300] : kind === 'drone' ? [800, 720] : kind === 'flight' ? [660, 420] : [860, 800];
   const area = require('electron').screen.getDisplayNearestPoint(require('electron').screen.getCursorScreenPoint()).workArea;
   const width = Math.min(size[0], area.width - 20); const height = Math.min(size[1], area.height - 20);
   const w = formWindow = new BrowserWindow({ width, height, x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 2), minWidth: 420, minHeight: 260, backgroundColor: windowBg(), title: APP_NAME, icon: ICON, autoHideMenuBar: true, webPreferences });
@@ -1524,10 +1528,10 @@ function openForm({ kind, what, id, folderId }) {
   w.on('closed', () => { if (formWindow === w) formWindow = null; });
 }
 const embedCalls = {
-  open: ({ kind, id }) => (kind === 'drone' ? openDrone(id) : openViewer(id)),
+  open: ({ kind, id }) => (kind === 'drone' ? openDrone(id) : kind === 'flight' ? openFlight(id) : openViewer(id)),
   form: openForm,
   library: ({ section }) => { store.settings.section = section; saveStore({ sync: false }); const fresh = !mainWindow; showMainWindow(); if (!fresh) mainWindow.webContents.send('app:section', section); },
-  remove: ({ kind, id }) => (kind === 'drone' ? deleteDrone(id) : deleteConnection(id)),
+  remove: ({ kind, id }) => (kind === 'drone' ? deleteDrone(id) : kind === 'flight' ? deleteFlight(id) : deleteConnection(id)),
   folder: ({ kind, id, name, parentId }) => saveFolder({ id, name, parentId, section: kind === 'drone' ? 'drones' : '' }),
   unfolder: ({ id }) => deleteFolder(id),
   rec: ({ id, on }) => (on ? recordStart(id) : sessions.has(id) ? sessions.get(id).stopRecording() : null),

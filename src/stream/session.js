@@ -396,7 +396,7 @@ class StreamSession extends EventEmitter {
       }
     }
     if (this.rec.wanted && this.rec.file && !/%/.test(this.rec.file) && (this.tickN = (this.tickN || 0) + 1) % 2 === 0) {
-      fs.promises.stat(this.rec.file).then((st) => { this.rec.size = st.size; }).catch(() => {});
+      fs.promises.stat(this.rec.file).then((st) => { const first = !this.rec.size && st.size > 0; this.rec.size = st.size; if (first) this.emit('state', this.snapshot()); }).catch(() => {});
     }
     this.emit('stats', {
       id: this.id, state: this.state, point, frames: this.frames, ff: v ? v.parser.stats : {}, tap: this.tap ? { ...this.tap.stats(), sdp: undefined } : null,

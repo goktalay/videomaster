@@ -183,6 +183,10 @@ Promise.all([window.api.getStore(), window.api.streamStates(), window.api.droneB
 
 // Master UI widget'larından açılan küçük pencere: yalnız ekleme / düzenleme / taşıma formu, bitince kapanır
 async function runForm() {
+  if (FORM.get('form') === 'flight') {
+    section = 'flights'; const f = data.flights.find((x) => x.id === FORM.get('id')); if (FORM.get('id') && !f) return window.close();
+    document.title = t(f ? 'fl.editTitle' : 'fl.newTitle'); await editFlight(f || null, data); return window.close();
+  }
   const drone = FORM.get('form') === 'drone'; section = drone ? 'drones' : 'cameras';
   const id = FORM.get('id'); const folderId = FORM.get('folder') || null;
   const item = id ? (drone ? data.drones : data.connections).find((x) => x.id === id) : null;
