@@ -162,7 +162,9 @@
 
   const FIELD_BY_KEY = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
   // Senkronlanan bağlantı alanları (şifre dahil; kütüphane uçtan uca şifrelidir)
-  const CONNECTION_KEYS = ['name', 'protocol', 'folderId', 'color', 'createdAt', 'vision', ...FIELDS.map((f) => f.key)];
+  // via: kaydın "kaynak" bilgisayarı (Master UI cihaz kimliği). Boşsa kayıt, açıldığı bilgisayardan doğrudan bağlanır;
+  // doluysa o bilgisayardan bağlanılır, başka bilgisayarda açılınca o bilgisayar köprü olur (src/bridge.js). viaName: adı (çevrimdışıyken gösterilir)
+  const CONNECTION_KEYS = ['name', 'protocol', 'folderId', 'color', 'createdAt', 'vision', 'via', 'viaName', ...FIELDS.map((f) => f.key)];
 
   function defaults(protocol) {
     const p = PROTOCOLS[protocol] ? protocol : 'rtsp';
@@ -181,6 +183,8 @@
     const c = defaults(src.protocol);
     c.name = String(src.name || '').trim().slice(0, 120);
     c.folderId = src.folderId || null;
+    c.via = String(src.via || '').replace(/[^\w.:-]/g, '').slice(0, 80);
+    c.viaName = c.via ? String(src.viaName || '').trim().slice(0, 80) : '';
     c.color = typeof src.color === 'string' && /^#[0-9a-f]{6}$/i.test(src.color) ? src.color : null;
     if (MODEL_BY_ID[src.model] && MODEL_PROTOCOLS.includes(c.protocol)) Object.assign(c, modelFieldDefaults(src.model));
     for (const f of FIELDS) {

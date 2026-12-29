@@ -14,6 +14,24 @@ function optionLabel(f, v) {
 }
 
 // opts: { compact, caps: { hwaccels, protocols }, onChange }
+// Bağlantı kaynağı: kayda hangi bilgisayarın ağından bağlanılacağı. Yalnız Master UI içinde görünür (bilgisayar listesi oradan gelir);
+// tek başına Video Master'da seçim yoktur, kayıttaki değer olduğu gibi kalır. Dönen: { el, value() → { via, viaName } } ya da null
+async function viaField(rec) {
+  const net = window.api.net ? await window.api.net().catch(() => null) : null;
+  if (!net || !net.me) return null;
+  const isNew = !rec || !rec.id;
+  const cur = isNew ? net.me : rec.via || '';
+  const items = [];
+  if (!isNew && !rec.via) items.push(['', t('via.any'), '']);   // eski kayıt: seçilene dek eskisi gibi davranır
+  items.push([net.me, t('via.me', { name: net.name }), net.name]);
+  for (const d of net.list) if (d.id !== net.me) items.push([d.id, d.online ? d.name : t('via.off', { name: d.name }), d.name]);
+  if (cur && !items.some((x) => x[0] === cur)) items.push([cur, rec.viaName || t('via.unknown'), rec.viaName || '']);
+  const el = h(`<div class="field cf-via"><label>${esc(t('via.label'))}</label><select class="input" data-via>${items.map((x) => `<option value="${esc(x[0])}">${esc(x[1])}</option>`).join('')}</select><small class="hint">${esc(t('via.hint'))}</small></div>`);
+  const sel = el.querySelector('select');
+  sel.value = cur;
+  return { el, value: () => ({ via: sel.value, viaName: (items.find((x) => x[0] === sel.value) || [])[2] || '' }) };
+}
+
 function buildConnForm(initial, opts = {}) {
   const compact = !!opts.compact;
   const caps = opts.caps || {};
@@ -27,6 +45,7 @@ function buildConnForm(initial, opts = {}) {
       <div class="field cf-name"><label>${esc(t('cf.name'))}</label><input class="input" data-k="name" maxlength="120" placeholder="${esc(t('cf.namePh'))}"></div>
       <div class="field cf-paste"><label>${esc(t('cf.paste'))}</label><div class="src-pick"><input class="input" spellcheck="false" data-paste placeholder="rtsp://admin:1234@192.168.1.10:554/stream1"></div></div>
     </div>
+    <div class="cf-via-slot"></div>
     <div class="field"><label>${esc(t('cf.protocol'))}</label><div class="protos"></div><small class="hint cf-proto-hint"></small></div>
     <div class="tabs cf-tabs"></div>
     <div class="cf-panels"></div>
@@ -34,6 +53,8 @@ function buildConnForm(initial, opts = {}) {
   </div>`);
   const q = (s) => el.querySelector(s);
   const input = (k) => el.querySelector(`[data-k="${k}"]`);
+  let via = null;
+  viaField(initial).then((v) => { if (!v) return; via = v; q('.cf-via-slot').replaceWith(v.el); v.el.querySelector('select').addEventListener('input', (e) => e.stopPropagation()); });
 
   // --- Protokol seçimi ---
   const protos = q('.protos');
@@ -213,6 +234,8 @@ function buildConnForm(initial, opts = {}) {
   function values() {
     read();
     const out = { ...c };
+    delete out.viaLabel;
+    if (via) Object.assign(out, via.value()); else { delete out.via; delete out.viaName; }   // seçim yoksa ana süreç kayıttakini korur
     for (const f of SCHEMA.FIELDS) if (f.type === 'password') out[`keep_${f.key}`] = isEdit && !touched.has(f.key) && !out[f.key];
     return out;
   }

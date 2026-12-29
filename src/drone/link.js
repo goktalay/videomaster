@@ -3,7 +3,7 @@
 // Dron bağlantı taşıyıcıları (Mission Planner'daki bağlantı türleri): seri port, TCP istemci, UDP (gönderen) ve UDP dinleme.
 //   createLink(cfg) → EventEmitter { open(): Promise<void>, close(), write(buf): boolean, isOpen, describe() }
 //   Olaylar: 'open', 'close', 'data'(Buffer), 'error'(err — err.code: port_in_use | serial_unavailable | connect_failed | timeout | io)
-//   cfg: { type: 'serial'|'tcp'|'udp'|'udpin', serialPort, baud, host, port, localPort }
+//   cfg: { type: 'serial'|'tcp'|'udp'|'udpin', serialPort, baud, host, port, localPort, bridge: { to, rec, text } | yok }
 // serialport paketi yalnızca seri bağlantı açılırken (tembel) yüklenir; kurulu değilse 'serial_unavailable' hatası verilir.
 
 const net = require('net');
@@ -245,6 +245,12 @@ class UdpLink extends BaseLink {
 
 function createLink(cfg) {
   const c = cfg || {};
+  // Kayıt başka bir bilgisayarın ağından açılıyorsa bağlantıyı o bilgisayar kurar (src/bridge.js); baytlar köprüden akar
+  if (c.bridge) {
+    const hub = require('../bridge').get();
+    if (!hub) throw linkError('bridge_offline', 'bridge not available');
+    return hub.link(c.bridge.to, { rec: c.bridge.rec, retryInitial: !!c.retryInitial }, c.bridge.text || '');
+  }
   switch (c.type) {
     case 'serial': return new SerialLink(c);
     case 'tcp': return new TcpLink(c);

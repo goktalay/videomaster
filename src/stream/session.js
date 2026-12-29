@@ -16,6 +16,7 @@ const A = require('./args');
 const { Tap, RtspDemux } = require('./tap');
 const { UdpRelay, TcpRelay, freeUdpPort } = require('./relay');
 const { LogParser } = require('./probe');
+const { localize } = require('./bridged');
 
 const EOI = Buffer.from([0xff, 0xd9]);
 const TICK_MS = 500;
@@ -101,6 +102,7 @@ class StreamSession extends EventEmitter {
     await this.stopRecording();
     await this._killViewer();
     this._closeInput();
+    this._closeBridge();
     this.playingSince = 0;
     this._setState('idle');
   }
@@ -129,6 +131,15 @@ class StreamSession extends EventEmitter {
     if (!c) { this.running = false; return this._setState('error', { code: 'error', detail: 'connection not found' }); }
     this._setState(this.attempts ? 'reconnecting' : 'connecting', this.attempts ? this.error : null);
     try {
+      // Kayıt başka bir bilgisayarın ağından açılıyorsa önce yerel uçlar kurulur; bağlantı ayarı onlara çevrilir
+      if (c.bridge) {
+        this.bridgeError = null;
+        const local = await localize(c, this.deps.bridge ? this.deps.bridge() : require('../bridge').get(), { onError: (e) => this._bridgeFailed(e) });
+        if (!this.running || this.conn !== c) { local.close(); return; }
+        this.local = local;
+        this.conn = local.conn;
+        return this._connect();
+      }
       await this._ensureInput(c);
     } catch (e) {
       return this._failed({ code: e.vmCode || netCode(e), detail: e.message });
@@ -148,6 +159,7 @@ class StreamSession extends EventEmitter {
     } else {
       this.running = false;
       this._closeInput();
+      this._closeBridge();
       this._setState('error', failure);
     }
   }
@@ -228,6 +240,23 @@ class StreamSession extends EventEmitter {
     this.input = input;
   }
 
+  // Yeniden bağlanma gerektirmeyen ayar değişikliği; köprülü oturumda yerel uçlar yerinde kalır
+  update(c) { this.conn = this.local ? { ...c, ...this.local.over, bridge: null } : c; }
+
+  // Köprüde hata: sonraki kopmada neden olarak gösterilir. Görüntü zaten yokken (bağlanırken) hemen yazılır; port dinleyen
+  // oturumlar veri gelmeyince yeniden hata üretmediği için neden başka türlü görünmezdi.
+  _bridgeFailed(e) {
+    this.bridgeError = { code: e.vmCode || netCode(e), detail: e.message };
+    if (this.running && this.local && ['connecting', 'reconnecting'].includes(this.state)) this._setState('reconnecting', this.bridgeError);
+  }
+
+  _closeBridge() {
+    const l = this.local;
+    this.local = null;
+    this.bridgeError = null;
+    if (l) l.close();
+  }
+
   _closeInput() {
     const i = this.input;
     this.input = null;
@@ -260,6 +289,7 @@ class StreamSession extends EventEmitter {
     const v = { gen, layout, proc: null, parser: new LogParser(), servers: [], buf: null, scan: 0, restarting: false, killed: false, spawnAt: Date.now(), gotInfo: false };
     this.viewer = v;
     this.relayError = null;
+    this.bridgeError = null;
     const ports = {};
     try {
       if (layout.audio) { const s = await listenOnce((d) => { if (this.gen === gen) { this.lastActivity = Date.now(); if (!layout.video) this._playing(); this.emit('audio', d); } }); v.servers.push(s); ports.audio = s.address().port; }
@@ -302,6 +332,8 @@ class StreamSession extends EventEmitter {
       if (!this.running) return;
       let failure = v.failure || (v.spawnError ? { code: 'ffmpeg_missing', detail: v.spawnError.message } : v.parser.failure());
       if (this.relayError && ['ffmpeg', 'io', 'bad_data', 'timeout'].includes(failure.code)) failure = this.relayError;
+      // Köprüde oluşan hata (kaynak bilgisayara ulaşılamadı, kamera yanıt vermedi) ffmpeg'in genel hatasından daha açıklayıcıdır
+      if (this.bridgeError && ['ffmpeg', 'io', 'bad_data', 'timeout', 'refused', 'ended', 'reset', 'stalled', 'no_stream'].includes(failure.code)) failure = this.bridgeError;
       if (code === 0 && failure.code === 'ffmpeg') failure = { code: 'ended', detail: '' };
       this._failed(failure);
     });

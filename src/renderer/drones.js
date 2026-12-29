@@ -11,8 +11,11 @@ async function editDrone(drone, folderId) {
   let d = { ...DRONE.defaults(), ...(drone || {}) };
   const cols = 3;
   const body = h(`<div class="cf"><div class="field"><label>${esc(t('dr.name'))}</label><input class="input" data-k="name" maxlength="120" placeholder="${esc(t('dr.namePh'))}"></div>
+    <div class="cf-via-slot"></div>
     <div class="cf-grid" style="--cols:${cols}"></div><small class="hint" data-note></small></div>`);
   const grid = body.querySelector('.cf-grid');
+  const via = await viaField(drone);   // bağlantı kaynağı (connform.js)
+  if (via) body.querySelector('.cf-via-slot').replaceWith(via.el);
   const input = (k) => body.querySelector(`[data-k="${k}"]`);
   for (const f of DRONE.FIELDS) {
     const span = Math.min(f.span || 1, cols);
@@ -69,7 +72,7 @@ async function editDrone(drone, folderId) {
       label: t('common.save'), cls: 'primary',
       onClick: async () => {
         read();
-        const r = await window.api.saveDrone({ ...d, id: drone ? drone.id : undefined, folderId: drone ? drone.folderId || null : folderId || null });
+        const r = await window.api.saveDrone({ ...d, ...(via ? via.value() : { via: undefined, viaName: undefined }), id: drone ? drone.id : undefined, folderId: drone ? drone.folderId || null : folderId || null });
         if (!r.ok) { body.querySelectorAll('.invalid').forEach((x) => x.classList.remove('invalid')); for (const k of r.invalid || []) { const i = input(k); if (i) i.classList.add('invalid'); } toast(t('cf.invalid'), { type: 'err' }); return false; }
         return r.id;
       },
@@ -146,7 +149,7 @@ function droneCard(d, data) {
   const where = query && d.folderId ? folderPath(d.folderId).map((f) => f.name).join(' / ') : '';
   const el = h(`<div class="card drone-card" data-id="${esc(d.id)}" draggable="true" style="--c:${DRONE.FW_COLOR[d.firmware] || '#22d3ee'}">
     <div class="drone-art">${droneGlyph(DRONE.vehicleOf(d))}<div class="quick"><button class="icon-btn" data-a="logs" title="${esc(t('dl.title'))}">${icon('history')}</button><button class="icon-btn" data-a="edit" title="${esc(t('dr.editTitle'))}">${icon('gear')}</button><button class="icon-btn" data-a="open" title="${esc(t('common.open'))}">${icon('expand')}</button></div></div>
-    <div class="conn-body"><div class="card-title">${esc(d.name)}</div><div class="card-sub">${esc(DRONE.display(d))}</div>
+    <div class="conn-body"><div class="card-title">${esc(d.name)}</div><div class="card-sub">${esc(DRONE.display(d))}${d.viaLabel ? ` · ${esc(d.viaLabel)}` : ''}</div>
       <div class="card-foot"><span class="tag proto-tag">${icon(FW_ICON[d.firmware] || 'upload')}${esc(t(`dr.o.firmware.${d.firmware}`))}</span><span class="tag">${esc(t(`dr.o.vehicleType.${DRONE.vehicleOf(d)}`))}</span><span data-chip>${droneChip(d.id)}</span>${where ? `<span class="tag">${icon('folder')}${esc(where)}</span>` : ''}</div></div></div>`);
   el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-vdm', JSON.stringify({ type: 'drone', id: d.id })); el.classList.add('dragging'); });
   el.addEventListener('dragend', () => el.classList.remove('dragging'));

@@ -117,3 +117,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .cf-sec .cf-grid { padding: 4px 12px 14px; }
 
 .cf-tabs button { font-size: 12.5px; white-space: nowrap; gap: 6px; padding: 0 4px; }
+
+/* Bağlantı kaynağı (Master UI içinde): kayda hangi bilgisayarın ağından bağlanılacağı */
+.cf-via-slot { display: none; }
+.cf-via .input { width: 100%; }

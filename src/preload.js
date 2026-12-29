@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('api', {
 
   // depo
   getStore: () => ipcRenderer.invoke('store:get'),
+  net: () => ipcRenderer.invoke('net:get'),   // Master UI içinde: { me, name, list } (bağlantı kaynağı seçimi); değilse null
+  onNetChanged: on('net:changed'),
   onStoreChanged: on('store:changed'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
 

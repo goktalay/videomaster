@@ -135,7 +135,7 @@ class Skydroid extends CameraDriver {
   onOpen() {
     this.timer = setInterval(() => this.tick(), TICK_MS);
     if (this.profile.camera === 'c20') {
-      this.cam = new TcpLink(this.host, Number(this.conn.camCamPort) || 8100);
+      this.cam = this.tcpLink(Number(this.conn.camCamPort) || 8100);
       this.cam.on('up', () => { this.status.camLink = true; this.pushStatus(true); this.cam.send(C20.versionQuery()); });
       this.cam.on('down', () => { this.status.camLink = false; this.pushStatus(true); });
       this.cam.on('data', (d) => this.onC20(d));

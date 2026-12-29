@@ -26,7 +26,8 @@
     { key: 'autoConnect', type: 'bool', def: true, span: 3 },
     { key: 'notes', type: 'textarea', def: '', rows: 2, span: 3 },
   ];
-  const KEYS = ['name', 'createdAt', 'detected', ...FIELDS.map((f) => f.key)];
+  // via / viaName: kaydın kaynak bilgisayarı (bkz. src/schema.js)
+  const KEYS = ['name', 'createdAt', 'detected', 'via', 'viaName', ...FIELDS.map((f) => f.key)];
 
   // Yazılım türü ya da bağlantı türü seçilince önerilen bağlantı değerleri
   const PRESETS = {
@@ -45,6 +46,8 @@
     const src = input || {};
     const d = defaults();
     d.name = String(src.name || '').trim().slice(0, 120);
+    d.via = String(src.via || '').replace(/[^\w.:-]/g, '').slice(0, 80);
+    d.viaName = d.via ? String(src.viaName || '').trim().slice(0, 80) : '';
     for (const f of FIELDS) {
       const v = src[f.key];
       if (v === undefined || v === null) continue;

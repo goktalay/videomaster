@@ -368,7 +368,7 @@ function connCard(c) {
     </div>
     <div class="conn-body">
       <div class="card-title">${esc(c.name)}</div>
-      <div class="card-sub" title="${esc(c.display)}">${esc(c.display)}</div>
+      <div class="card-sub" title="${esc(c.display)}">${esc(c.display)}${c.viaLabel ? ` · ${esc(c.viaLabel)}` : ''}</div>
       <div class="card-foot">
         <span class="tag proto-tag">${icon(P.icon)}${esc(t(`proto.${c.protocol}`))}</span>
         ${c.lastInfo && c.lastInfo.video ? `<span class="tag">${esc((c.lastInfo.video.codec || '').toUpperCase())} ${c.lastInfo.video.height ? `${c.lastInfo.video.height}p` : ''}</span>` : ''}

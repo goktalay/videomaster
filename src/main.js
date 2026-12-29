@@ -143,6 +143,7 @@ const getLocal = (id) => store.local[id] || (store.local[id] = {});
 function publicConn(c) {
   const o = plainConn(c);
   o.display = SCHEMA.displayUrl(o);
+  o.viaLabel = viaLabel(c);   // "<bilgisayar> üzerinden": kayıt başka bilgisayarın ağından açılır
   for (const k of SECRETS) { o[`has_${k}`] = !!o[k]; o[k] = ''; }
   if (o.protocol === 'custom') o.url = o.display; // özel adresteki şifre pencerelere gitmez
   const loc = store.local[c.id];
@@ -158,7 +159,7 @@ function summarize(info) {
 }
 
 function publicStore() {
-  return { folders: store.folders, settings: store.settings, connections: store.connections.map(publicConn), drones: store.drones, flights: store.flights, missions: (store.missions || []).map(missionBrief) };
+  return { folders: store.folders, settings: store.settings, connections: store.connections.map(publicConn), drones: store.drones.map((d) => ({ ...d, viaLabel: viaLabel(d) })), flights: store.flights, missions: (store.missions || []).map(missionBrief) };
 }
 
 function broadcast(channel, data) {
@@ -412,6 +413,7 @@ function openViewer(id) {
   if (!mayOpen()) return;
   const c = getConn(id);
   if (!c) return;
+  bridgeConsent('cam', c);
   const existing = viewers.get(id);
   if (existing && !existing.isDestroyed()) {
     if (existing.isMinimized()) existing.restore();
@@ -459,7 +461,7 @@ function getSession(id) {
   let s = sessions.get(id);
   if (s) return s;
   s = new StreamSession(id, {
-    getConnection: () => { const c = getConn(id); return c ? SCHEMA.normalize(plainConn(c)) : null; },
+    getConnection: () => { const c = getConn(id); return c ? connFor(c) : null; },
     ffmpegPath: ffmpegPath(),
     tmpDir: userDir('tmp'),
     hwaccels: caps.hwaccels,
@@ -711,7 +713,7 @@ function saveConnection(form) {
   // Boş bırakılan gizli alan "değiştirme" demektir (pencerelere şifre gönderilmez)
   if (before) for (const k of SECRETS) if (input[k] === '' && input[`keep_${k}`]) input[k] = before[k];
   if (before && before.protocol === 'custom' && input.protocol === 'custom' && input.url === SCHEMA.displayUrl(before)) input.url = before.url;
-  const c = SCHEMA.normalize(input);
+  const c = Object.assign(SCHEMA.normalize(input), viaOf(form, prev));
   if (!c.name) c.name = t('main.untitled');
   const bad = SCHEMA.validate(c);
   if (bad.length) return { ok: false, invalid: bad };
@@ -719,6 +721,7 @@ function saveConnection(form) {
   c.vision = prev ? prev.vision : VISION.normalizeVision(form.vision);
   const next = lockConn({ ...c, id, createdAt: prev ? prev.createdAt : Date.now(), folderId: form.folderId ?? (prev ? prev.folderId : null) ?? null });
   if (prev) store.connections[store.connections.indexOf(prev)] = next; else store.connections.push(next);
+  bridgeConsent('cam', next);
   saveStore();
   broadcastStore();
   const w = viewers.get(id);
@@ -729,7 +732,7 @@ function saveConnection(form) {
   if (s && before) {
     const hard = Object.keys(c).some((k) => !SOFT_KEYS.has(k) && !isCamKey(k) && JSON.stringify(c[k]) !== JSON.stringify(before[k]));
     if (hard && s.running) s.reload().catch(() => {});
-    else s.conn = SCHEMA.normalize(plainConn(next));
+    else s.update(connFor(next));
   }
   // Kamera kontrolü: model, adres ya da kontrol ayarı değiştiyse bağlantı yeni ayarlarla yeniden kurulur
   if (before && cameras.has(id) && ['host', ...Object.keys(c).filter(isCamKey)].some((k) => JSON.stringify(c[k]) !== JSON.stringify(before[k]))) {
@@ -780,6 +783,7 @@ ipcMain.handle('connection:test', async (_e, form) => {
   const c = SCHEMA.normalize({ ...input, name: input.name || 'test', reconnect: false, capture: 'off' });
   const bad = SCHEMA.validate(c);
   if (bad.length) return { ok: false, invalid: bad };
+  c.bridge = viaRoute('cam', { id: form.id || '', via: form.via === undefined ? (prev && prev.via) || '' : c.via });   // sınama da seçilen bilgisayardan yapılır
   let info = null;
   const s = new StreamSession(`test-${uid()}`, {
     getConnection: () => c, ffmpegPath: ffmpegPath(), tmpDir: userDir('tmp'), hwaccels: caps.hwaccels,
@@ -1041,9 +1045,9 @@ function drones() {
     recorder: droneLogs(),
     createVehicle: (d) => {
       if (replays.has(d.id)) { const { ReplayVehicle } = require('./drone/flightlog'); return new ReplayVehicle(replays.get(d.id).log); }
-      if (d.firmware === 'betaflight') { const { BfVehicle } = require('./drone/betaflight'); return new BfVehicle(DRONE.linkConfig(d), { streamRate: d.streamRate }); } // MSP + CLI
+      if (d.firmware === 'betaflight') { const { BfVehicle } = require('./drone/betaflight'); return new BfVehicle(droneLink(d), { streamRate: d.streamRate }); } // MSP + CLI
       const { MavVehicle } = require('./drone/vehicle');
-      return new MavVehicle(DRONE.linkConfig(d), { gcsSysid: d.gcsSysid, streamRate: d.streamRate, firmwareHint: d.firmware === 'px4' ? 'px4' : 'ardupilot' });
+      return new MavVehicle(droneLink(d), { gcsSysid: d.gcsSysid, streamRate: d.streamRate, firmwareHint: d.firmware === 'px4' ? 'px4' : 'ardupilot' });
     },
     paramDefs: (firmware, vehicle) => {
       const key = `${firmware}/${vehicle}`;
@@ -1057,18 +1061,19 @@ function drones() {
 
 function saveDrone(form) {
   const prev = form.id ? getDrone(form.id) : null;
-  const d = DRONE.normalize(form);
+  const d = Object.assign(DRONE.normalize(form), viaOf(form, prev));
   const bad = DRONE.validate(d);
   if (bad.length) return { ok: false, invalid: bad };
   const id = prev ? prev.id : uid();
   const next = { ...d, id, folderId: form.folderId !== undefined ? form.folderId || null : (prev && prev.folderId) || null, createdAt: prev ? prev.createdAt : Date.now() };
   if (prev) store.drones[store.drones.indexOf(prev)] = next; else store.drones.push(next);
+  bridgeConsent('drone', next);
   saveStore();
   broadcastStore();
   const w = droneWindows.get(id);
   if (w && !w.isDestroyed()) { w.setTitle(`${d.name} — ${APP_NAME}`); w.webContents.send('drone:changed', next); }
   // Bağlantı ayarı değiştiyse açık oturum yeni ayarla yeniden kurulur
-  if (prev && droneSessions && droneSessions.get(id) && JSON.stringify(DRONE.linkConfig(prev)) + prev.firmware !== JSON.stringify(DRONE.linkConfig(next)) + next.firmware) {
+  if (prev && droneSessions && droneSessions.get(id) && JSON.stringify(DRONE.linkConfig(prev)) + prev.firmware + (prev.via || '') !== JSON.stringify(DRONE.linkConfig(next)) + next.firmware + (next.via || '')) {
     droneSessions.close(id);
     droneSessions.connect(id);
   }
@@ -1095,6 +1100,7 @@ function releaseDrone(droneId) {
 function openDrone(id) {
   const d = getDrone(id);
   if (!d) return;
+  bridgeConsent('drone', d);
   const win = openSubWindow(droneWindows, id, 'drone.html', d.name, [1500, 920]);
   if (win && !win.droneBound) { win.droneBound = true; win.on('closed', () => { droneWindows.delete(id); releaseDrone(id); }); }
 }
@@ -1438,7 +1444,7 @@ function camSend(id, channel, data) {
 async function camOpen(id) {
   const c = getConn(id);
   if (!c) return null;
-  const conn = SCHEMA.normalize(plainConn(c));
+  const conn = connFor(c);
   if (!SCHEMA.modelOf(conn)) return null;
   let drv = cameras.get(id);
   if (!drv) {
@@ -1496,6 +1502,112 @@ app.on('web-contents-created', (_e, wc) => {
 });
 
 // ---------------------------------------------------------------------------
+// Bağlantı kaynağı ve köprü (yalnız Master UI içinde): kaydın "via" alanı kaynak bilgisayarı söyler.
+// Kayıt o bilgisayarda açılırsa doğrudan bağlanılır; başka bilgisayarda açılırsa kaynak bilgisayar köprü olur (src/bridge.js).
+// Bilgisayar listesi, bu bilgisayarın kimliği ve uzaktan erişim tercihi Master UI'den gelir.
+// ---------------------------------------------------------------------------
+const BRIDGE = require('./bridge');
+let netInfo = { me: '', name: '', list: [], ice: [], mode: 'off', trusted: [] };
+let hub = null;
+function setNet(v) {
+  const src = v || {};
+  const text = (x, n) => String(x || '').slice(0, n);
+  netInfo = {
+    me: text(src.me, 80), name: text(src.name, 80),
+    list: (Array.isArray(src.list) ? src.list : []).slice(0, 200).map((d) => ({ id: text(d && d.id, 80), name: text(d && d.name, 80), online: !!(d && d.online) })).filter((d) => d.id),
+    ice: Array.isArray(src.ice) ? src.ice : [], mode: text(src.mode, 12) || 'off', trusted: (Array.isArray(src.trusted) ? src.trusted : []).map((x) => text(x, 80)),
+  };
+}
+const publicNet = () => (EMBED && netInfo.me ? { me: netInfo.me, name: netInfo.name, list: netInfo.list } : null);
+const netName = (id, fallback) => { const d = netInfo.list.find((x) => x.id === id); return (d && d.name) || fallback || t('via.unknown'); };
+const viaRoute = (kind, r) => (hub && r && r.via && netInfo.me && r.via !== netInfo.me ? { to: r.via, rec: { kind, id: r.id } } : null);
+const viaLabel = (r) => (EMBED && r && r.via && netInfo.me && r.via !== netInfo.me ? t('via.through', { name: netName(r.via, r.viaName) }) : '');
+const connFor = (c) => ({ ...SCHEMA.normalize(plainConn(c)), bridge: viaRoute('cam', c) });
+const droneLink = (d) => { const b = viaRoute('drone', d); return { ...DRONE.linkConfig(d), bridge: b && { ...b, text: `${netName(d.via, d.viaName)} · ${DRONE.display(d)}` } }; };
+// Form "kaynak" göndermediyse: yeni kayıt bu bilgisayarın olur, var olan kayıt olduğu gibi kalır
+function viaOf(form, prev) {
+  if (form.via !== undefined) return {};
+  if (prev) return { via: prev.via || '', viaName: prev.viaName || '' };
+  return EMBED && netInfo.me ? { via: netInfo.me, viaName: netInfo.name } : {};
+}
+// Köprü izni: kayıt bu bilgisayarda "bu bilgisayar" kaynağıyla kaydedilince ya da açılınca adresi buraya yazılır.
+// Öteki bilgisayarlar yalnız bu adrese köprü kurabilir; eşitlemeyle sonradan değişen adres kendiliğinden izin almaz.
+const camHosts = (c) => [c.host, c.camCtrlHost].map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+function bridgeConsent(kind, r) {
+  if (!EMBED || !netInfo.me || !r) return;
+  const want = r.via !== netInfo.me ? null : kind === 'drone' ? JSON.stringify(DRONE.linkConfig(r)) : JSON.stringify(camHosts(plainConn(r)));
+  const loc = store.local[r.id];
+  if (((loc && loc.bridge) || null) === want) return;
+  if (want) getLocal(r.id).bridge = want; else delete loc.bridge;
+  saveStore({ sync: false });
+}
+let bridgeSynced = 0;
+async function bridgeAllow(from, m) {
+  const no = { ok: false, code: 'bridge_denied' };
+  if (!netInfo.me || !netInfo.list.some((d) => d.id === from)) return no;
+  const rec = m.rec || {}; const drone = rec.kind === 'drone';
+  const trusted = netInfo.mode === 'always' || netInfo.trusted.includes(from);   // Master UI'de uzaktan erişimine izin verilmiş bilgisayar
+  if (!drone && trusted && m.op !== 'link') return { ok: true };
+  const find = () => (drone ? getDrone(rec.id) : getConn(rec.id));
+  let r = find();
+  // Kayıt öteki bilgisayarda yeni eklenmiş olabilir: bir kez eşitleyip yeniden bakılır
+  if ((!r || r.via !== netInfo.me) && account && account.isLoggedIn() && Date.now() - bridgeSynced > 10000) { bridgeSynced = Date.now(); await account.syncNow().catch(() => {}); r = find(); }
+  if (!r || r.via !== netInfo.me) return no;
+  const mark = (store.local[r.id] || {}).bridge || '';
+  if (m.op === 'link') {
+    if (!drone) return no;
+    const cfg = DRONE.linkConfig(r);
+    return trusted || mark === JSON.stringify(cfg) ? { ok: true, cfg } : no;
+  }
+  if (drone || !mark) return no;
+  if (m.op === 'udp') return { ok: true };   // bu bilgisayarda port dinlemek
+  let hosts = []; try { hosts = JSON.parse(mark); } catch { /* bozuk */ }
+  return Array.isArray(hosts) && hosts.includes(String(m.host || '').trim().toLowerCase()) ? { ok: true } : no;
+}
+// Köprü kanalını taşıyan gizli pencere (src/renderer/bridge.html)
+const bridgePipes = new Map();   // webContents kimliği → { o, info, q, ready, end }
+function bridgeOpen(o) {
+  const w = new BrowserWindow({ show: false, width: 240, height: 120, skipTaskbar: true, webPreferences: { preload: path.join(__dirname, 'bridgepre.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const wc = w.webContents; const id = wc.id; let closed = false;
+  const shut = () => { closed = true; bridgePipes.delete(id); if (!w.isDestroyed()) w.destroy(); };
+  const p = { o, info: { role: o.role, ice: netInfo.ice }, q: [], ready: false, end: (why) => { if (closed) return; shut(); o.onClose(why); } };
+  bridgePipes.set(id, p);
+  w.on('closed', () => p.end('closed'));
+  wc.on('render-process-gone', () => p.end('crashed'));
+  w.loadFile(path.join(__dirname, 'renderer', 'bridge.html')).catch(() => p.end('load'));
+  return {
+    signal: (m) => { if (closed) return; if (p.ready) wc.send('bridge:signal', m); else p.q.push(m); },
+    send: (data) => { if (closed || wc.isDestroyed()) throw new Error('closed'); wc.send('bridge:send', data); },
+    close: () => { if (!closed) shut(); },
+  };
+}
+ipcMain.handle('bridge:ready', (e) => {
+  const p = bridgePipes.get(e.sender.id);
+  if (!p) return null;
+  setImmediate(() => { p.ready = true; for (const m of p.q.splice(0)) if (!e.sender.isDestroyed()) e.sender.send('bridge:signal', m); });   // yanıt gittikten sonra
+  return p.info;
+});
+const onPipe = (channel, fn) => ipcMain.on(channel, (e, v) => { const p = bridgePipes.get(e.sender.id); if (p) fn(p, v); });
+onPipe('bridge:signal', (p, m) => { if (m && typeof m === 'object') p.o.onSignal({ t: String(m.t || ''), sdp: m.sdp, c: m.c }); });
+onPipe('bridge:open', (p) => p.o.onOpen());
+onPipe('bridge:data', (p, d) => { if (typeof d === 'string') p.o.onMessage(d); else if (d) p.o.onMessage(Buffer.from(d)); });
+onPipe('bridge:ack', (p, n) => p.o.onAck(Number(n) || 0));
+onPipe('bridge:end', (p, why) => p.end(String(why || 'ended')));
+ipcMain.handle('net:get', () => publicNet());
+function startBridge() {
+  setNet(EMBED.net);
+  hub = BRIDGE.createBridge({
+    me: () => netInfo.me,
+    online: (id) => { const d = netInfo.list.find((x) => x.id === id); return !!d && d.online; },
+    signal: (to, m) => EMBED.post('net', { to, m }),
+    open: bridgeOpen, allow: bridgeAllow, onChange: () => embedTouch(),
+    createLink: (cfg) => require('./drone/link').createLink(cfg), UdpRelay: require('./stream/relay').UdpRelay,
+  });
+  BRIDGE.set(hub);
+  if (process.env.MUI_TRACE) global.__vdmBridge = hub;   // yalnız sınamada: açık kanallar okunur
+}
+
+// ---------------------------------------------------------------------------
 // Master UI içinde çalışma: widget'lara özet verir, onlardan gelen istekleri yapar, boşta kalınca kapanır
 // ---------------------------------------------------------------------------
 let embedTimer = null; let embedLast = ''; let embedActive = Date.now(); let formWindow = null;
@@ -1507,8 +1619,8 @@ function embedBrief() {
   const thumb = (id) => { try { return Math.round(fs.statSync(thumbPath(id)).mtimeMs); } catch { return 0; } };
   const v = {
     account: { loggedIn: acc.loggedIn, state: acc.state, error: acc.error, sync: acc.syncEnabled },
-    cams: { folders: folders('cameras'), list: store.connections.map((c) => { const p = SCHEMA.normalize(plainConn(c)); const s = sessions.get(c.id); return { id: c.id, name: c.name, folderId: c.folderId || null, sub: SCHEMA.displayUrl(p), color: c.color || (SCHEMA.PROTOCOLS[c.protocol] || SCHEMA.PROTOCOLS.rtsp).color, state: s && s.running ? s.state : 'idle', rec: !!(s && s.rec.wanted), recOn: !!(s && s.rec.wanted && s.rec.size > 0), open: viewers.has(c.id), thumb: thumb(c.id) }; }) },
-    drones: { folders: folders('drones'), list: store.drones.map((d) => { const st = droneSessions && droneSessions.state(d.id); return { id: d.id, name: d.name, folderId: d.folderId || null, sub: DRONE.display(d), kind: DRONE.vehicleOf(d), color: DRONE.FW_COLOR[d.firmware] || '', connected: !!(st && st.connected), linked: !!(st && st.linked), armed: !!(st && st.armed), mode: (st && st.linked && st.mode) || '', open: droneWindows.has(d.id) }; }) },
+    cams: { folders: folders('cameras'), list: store.connections.map((c) => { const p = SCHEMA.normalize(plainConn(c)); const s = sessions.get(c.id); return { id: c.id, name: c.name, folderId: c.folderId || null, sub: viaLabel(c) || SCHEMA.displayUrl(p), color: c.color || (SCHEMA.PROTOCOLS[c.protocol] || SCHEMA.PROTOCOLS.rtsp).color, state: s && s.running ? s.state : 'idle', rec: !!(s && s.rec.wanted), recOn: !!(s && s.rec.wanted && s.rec.size > 0), open: viewers.has(c.id), thumb: thumb(c.id) }; }) },
+    drones: { folders: folders('drones'), list: store.drones.map((d) => { const st = droneSessions && droneSessions.state(d.id); return { id: d.id, name: d.name, folderId: d.folderId || null, sub: viaLabel(d) || DRONE.display(d), kind: DRONE.vehicleOf(d), color: DRONE.FW_COLOR[d.firmware] || '', connected: !!(st && st.connected), linked: !!(st && st.linked), armed: !!(st && st.armed), mode: (st && st.linked && st.mode) || '', open: droneWindows.has(d.id) }; }) },
     // Uçuşlar: dron + kamera; dronu silinmiş uçuş açılamaz, düzenlenip yeni dron seçilir
     flights: { folders: [], list: store.flights.map((f) => { const d = getDrone(f.droneId); const c = f.cameraId && getConn(f.cameraId); const st = d && droneSessions && droneSessions.state(d.id); return { id: f.id, name: f.name, folderId: null, sub: [d && d.name, c && c.name].filter(Boolean).join(' · '), color: '', gone: !d, connected: !!(st && st.connected), linked: !!(st && st.linked), armed: !!(st && st.armed), mode: (st && st.linked && st.mode) || '', open: flightWindows.has(f.id) }; }) },
   };
@@ -1537,12 +1649,16 @@ const embedCalls = {
   rec: ({ id, on }) => (on ? recordStart(id) : sessions.has(id) ? sessions.get(id).stopRecording() : null),
   stop: ({ id }) => (sessions.has(id) ? sessions.get(id).stop() : null),
   sync: async () => { if (!account.isLoggedIn()) { await account.loginWithShared(); if (account.isLoggedIn()) await account.start(); } else await account.syncNow(); },
+  // Bilgisayar listesi ya da uzaktan erişim tercihi değişti; köprünün öteki ucundan imleşme iletisi geldi
+  net: (v) => { const before = JSON.stringify(publicNet()); setNet(v); if (JSON.stringify(publicNet()) !== before) { broadcast('net:changed', publicNet()); broadcastStore(); } },
+  bridge: ({ from, m }) => { if (hub) hub.onSignal(String(from || ''), m); },
   lang: ({ lang }) => { if (EMBED.lang === lang) return; EMBED.lang = lang; applyLanguage(); if (mainWindow) mainWindow.webContents.reload(); },
 };
 async function startEmbedded() {
   registerThumbProtocol();
   loadStore();
   initAccount();
+  startBridge();
   EMBED.onCall(async (name, args) => { embedActive = Date.now(); if (!Object.prototype.hasOwnProperty.call(embedCalls, name)) throw new Error('unknown'); const r = await embedCalls[name](args || {}); embedTouch(); return typeof r === 'object' ? null : r; });
   embedBrief();
   if (fs.existsSync(ffmpegPath())) detectCaps();
@@ -1564,6 +1680,7 @@ if (EMBED) {
     if (ended) return;
     ended = true;
     if (account) account.stopShared();
+    if (hub) hub.close();
     if (saveTimer) { clearTimeout(saveTimer); writeStore(); }
     if (droneSessions) droneSessions.closeAll();
     if (!sessions.size) return;
