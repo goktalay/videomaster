@@ -413,7 +413,6 @@ function openViewer(id) {
   if (!mayOpen()) return;
   const c = getConn(id);
   if (!c) return;
-  bridgeConsent('cam', c);
   const existing = viewers.get(id);
   if (existing && !existing.isDestroyed()) {
     if (existing.isMinimized()) existing.restore();
@@ -721,7 +720,6 @@ function saveConnection(form) {
   c.vision = prev ? prev.vision : VISION.normalizeVision(form.vision);
   const next = lockConn({ ...c, id, createdAt: prev ? prev.createdAt : Date.now(), folderId: form.folderId ?? (prev ? prev.folderId : null) ?? null });
   if (prev) store.connections[store.connections.indexOf(prev)] = next; else store.connections.push(next);
-  bridgeConsent('cam', next);
   saveStore();
   broadcastStore();
   const w = viewers.get(id);
@@ -1067,7 +1065,6 @@ function saveDrone(form) {
   const id = prev ? prev.id : uid();
   const next = { ...d, id, folderId: form.folderId !== undefined ? form.folderId || null : (prev && prev.folderId) || null, createdAt: prev ? prev.createdAt : Date.now() };
   if (prev) store.drones[store.drones.indexOf(prev)] = next; else store.drones.push(next);
-  bridgeConsent('drone', next);
   saveStore();
   broadcastStore();
   const w = droneWindows.get(id);
@@ -1100,7 +1097,6 @@ function releaseDrone(droneId) {
 function openDrone(id) {
   const d = getDrone(id);
   if (!d) return;
-  bridgeConsent('drone', d);
   const win = openSubWindow(droneWindows, id, 'drone.html', d.name, [1500, 920]);
   if (win && !win.droneBound) { win.droneBound = true; win.on('closed', () => { droneWindows.delete(id); releaseDrone(id); }); }
 }
@@ -1504,10 +1500,10 @@ app.on('web-contents-created', (_e, wc) => {
 // ---------------------------------------------------------------------------
 // Bağlantı kaynağı ve köprü (yalnız Master UI içinde): kaydın "via" alanı kaynak bilgisayarı söyler.
 // Kayıt o bilgisayarda açılırsa doğrudan bağlanılır; başka bilgisayarda açılırsa kaynak bilgisayar köprü olur (src/bridge.js).
-// Bilgisayar listesi, bu bilgisayarın kimliği ve uzaktan erişim tercihi Master UI'den gelir.
+// Bilgisayar listesi ve bu bilgisayarın kimliği Master UI'den gelir.
 // ---------------------------------------------------------------------------
 const BRIDGE = require('./bridge');
-let netInfo = { me: '', name: '', list: [], ice: [], mode: 'off', trusted: [] };
+let netInfo = { me: '', name: '', list: [], ice: [] };
 let hub = null;
 function setNet(v) {
   const src = v || {};
@@ -1515,7 +1511,7 @@ function setNet(v) {
   netInfo = {
     me: text(src.me, 80), name: text(src.name, 80),
     list: (Array.isArray(src.list) ? src.list : []).slice(0, 200).map((d) => ({ id: text(d && d.id, 80), name: text(d && d.name, 80), online: !!(d && d.online) })).filter((d) => d.id),
-    ice: Array.isArray(src.ice) ? src.ice : [], mode: text(src.mode, 12) || 'off', trusted: (Array.isArray(src.trusted) ? src.trusted : []).map((x) => text(x, 80)),
+    ice: Array.isArray(src.ice) ? src.ice : [],
   };
 }
 const publicNet = () => (EMBED && netInfo.me ? { me: netInfo.me, name: netInfo.name, list: netInfo.list } : null);
@@ -1530,39 +1526,19 @@ function viaOf(form, prev) {
   if (prev) return { via: prev.via || '', viaName: prev.viaName || '' };
   return EMBED && netInfo.me ? { via: netInfo.me, viaName: netInfo.name } : {};
 }
-// Köprü izni: kayıt bu bilgisayarda "bu bilgisayar" kaynağıyla kaydedilince ya da açılınca adresi buraya yazılır.
-// Öteki bilgisayarlar yalnız bu adrese köprü kurabilir; eşitlemeyle sonradan değişen adres kendiliğinden izin almaz.
-const camHosts = (c) => [c.host, c.camCtrlHost].map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
-function bridgeConsent(kind, r) {
-  if (!EMBED || !netInfo.me || !r) return;
-  const want = r.via !== netInfo.me ? null : kind === 'drone' ? JSON.stringify(DRONE.linkConfig(r)) : JSON.stringify(camHosts(plainConn(r)));
-  const loc = store.local[r.id];
-  if (((loc && loc.bridge) || null) === want) return;
-  if (want) getLocal(r.id).bridge = want; else delete loc.bridge;
-  saveStore({ sync: false });
-}
+// Köprü: hesabın bilgisayarları birbirine koşulsuz köprü olur (bilgisayarlar aynı kişinin). Tek denetim, isteyenin hesabın bilgisayarı olmasıdır;
+// iletiler zaten hesap anahtarıyla şifreli gelir. Dron bağlantısını kaynak bilgisayar kendi kaydından kurar (seri port adı orada geçerlidir).
 let bridgeSynced = 0;
 async function bridgeAllow(from, m) {
   const no = { ok: false, code: 'bridge_denied' };
   if (!netInfo.me || !netInfo.list.some((d) => d.id === from)) return no;
-  const rec = m.rec || {}; const drone = rec.kind === 'drone';
-  const trusted = netInfo.mode === 'always' || netInfo.trusted.includes(from);   // Master UI'de uzaktan erişimine izin verilmiş bilgisayar
-  if (!drone && trusted && m.op !== 'link') return { ok: true };
-  const find = () => (drone ? getDrone(rec.id) : getConn(rec.id));
-  let r = find();
-  // Kayıt öteki bilgisayarda yeni eklenmiş olabilir: bir kez eşitleyip yeniden bakılır
-  if ((!r || r.via !== netInfo.me) && account && account.isLoggedIn() && Date.now() - bridgeSynced > 10000) { bridgeSynced = Date.now(); await account.syncNow().catch(() => {}); r = find(); }
-  if (!r || r.via !== netInfo.me) return no;
-  const mark = (store.local[r.id] || {}).bridge || '';
-  if (m.op === 'link') {
-    if (!drone) return no;
-    const cfg = DRONE.linkConfig(r);
-    return trusted || mark === JSON.stringify(cfg) ? { ok: true, cfg } : no;
-  }
-  if (drone || !mark) return no;
-  if (m.op === 'udp') return { ok: true };   // bu bilgisayarda port dinlemek
-  let hosts = []; try { hosts = JSON.parse(mark); } catch { /* bozuk */ }
-  return Array.isArray(hosts) && hosts.includes(String(m.host || '').trim().toLowerCase()) ? { ok: true } : no;
+  if (m.op !== 'link') return { ok: true };
+  const rec = m.rec || {};
+  if (rec.kind !== 'drone') return no;
+  let r = getDrone(rec.id);
+  // Kayıt öteki bilgisayarda yeni eklenmiş ya da değişmiş olabilir: bir kez eşitleyip yeniden bakılır
+  if ((!r || r.via !== netInfo.me) && account && account.isLoggedIn() && Date.now() - bridgeSynced > 10000) { bridgeSynced = Date.now(); await account.syncNow().catch(() => {}); r = getDrone(rec.id); }
+  return r ? { ok: true, cfg: DRONE.linkConfig(r) } : no;
 }
 // Köprü kanalını taşıyan gizli pencere (src/renderer/bridge.html)
 const bridgePipes = new Map();   // webContents kimliği → { o, info, q, ready, end }
