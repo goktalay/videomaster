@@ -15,21 +15,33 @@ function optionLabel(f, v) {
 
 // opts: { compact, caps: { hwaccels, protocols }, onChange }
 // Bağlantı kaynağı: kayda hangi bilgisayarın ağından bağlanılacağı. Yalnız Master UI içinde görünür (bilgisayar listesi oradan gelir);
-// tek başına Video Master'da seçim yoktur, kayıttaki değer olduğu gibi kalır. Dönen: { el, value() → { via, viaName } } ya da null
+// tek başına Video Master'da bilgisayar seçimi yoktur. Göktungu hesabı bağlıysa (Ayarlar → Göktungu) köprüler de kaynak olarak
+// listelenir: 'gk:<köprü no>'. Dönen: { el, value() → { via, viaName }, onChange(fn) } ya da null (seçilecek kaynak yoksa)
+const isGkVia = (v) => /^gk:\d+$/.test(v || '');
 async function viaField(rec) {
   const net = window.api.net ? await window.api.net().catch(() => null) : null;
-  if (!net || !net.me) return null;
   const isNew = !rec || !rec.id;
-  const cur = isNew ? net.me : rec.via || '';
+  const gk = (net && net.gk) || [];
+  const hasGk = gk.length || (!isNew && isGkVia(rec.via));
+  if (!net || (!net.me && !hasGk)) return null;
+  const cur = isNew ? net.me || '' : rec.via || '';
   const items = [];
-  if (!isNew && !rec.via) items.push(['', t('via.any'), '']);   // eski kayıt: seçilene dek eskisi gibi davranır
-  items.push([net.me, t('via.me', { name: net.name }), net.name]);
-  for (const d of net.list) if (d.id !== net.me) items.push([d.id, d.online ? d.name : t('via.off', { name: d.name }), d.name]);
-  if (cur && !items.some((x) => x[0] === cur)) items.push([cur, rec.viaName || t('via.unknown'), rec.viaName || '']);
-  const el = h(`<div class="field cf-via"><label>${esc(t('via.label'))}</label><select class="input" data-via>${items.map((x) => `<option value="${esc(x[0])}">${esc(x[1])}</option>`).join('')}</select><small class="hint">${esc(t('via.hint'))}</small></div>`);
+  if (!net.me) items.push(['', t('via.local'), '']);   // tek başına Video Master: bu bilgisayar
+  else {
+    if (!isNew && !rec.via) items.push(['', t('via.any'), '']);   // eski kayıt: seçilene dek eskisi gibi davranır
+    items.push([net.me, t('via.me', { name: net.name }), net.name]);
+    for (const d of net.list) if (d.id !== net.me) items.push([d.id, d.online ? d.name : t('via.off', { name: d.name }), d.name]);
+  }
+  for (const k of gk) items.push([k.id, t(k.online ? 'via.gk' : 'via.gkOff', { name: k.name }), k.name]);
+  if (cur && !items.some((x) => x[0] === cur)) items.push([cur, isGkVia(cur) ? t('via.gkOff', { name: rec.viaName || t('via.gkUnknown') }) : rec.viaName || t('via.unknown'), rec.viaName || '']);
+  const el = h(`<div class="field cf-via"><label>${esc(t('via.label'))}</label><select class="input" data-via>${items.map((x) => `<option value="${esc(x[0])}">${esc(x[1])}</option>`).join('')}</select><small class="hint"></small></div>`);
   const sel = el.querySelector('select');
   sel.value = cur;
-  return { el, value: () => ({ via: sel.value, viaName: (items.find((x) => x[0] === sel.value) || [])[2] || '' }) };
+  const subs = [];
+  const paint = () => { el.querySelector('.hint').textContent = isGkVia(sel.value) ? t('via.gkHint') : net.me ? t('via.hint') : t('via.localHint'); };
+  sel.addEventListener('change', () => { paint(); for (const fn of subs) fn(sel.value); });
+  paint();
+  return { el, value: () => ({ via: sel.value, viaName: (items.find((x) => x[0] === sel.value) || [])[2] || '' }), onChange: (fn) => subs.push(fn) };
 }
 
 function buildConnForm(initial, opts = {}) {

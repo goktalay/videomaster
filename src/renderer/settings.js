@@ -69,8 +69,10 @@ async function openSettings(s, startTab = 'general') {
     ['general', 'gear', t('set.general')],
     ...(window.api.embedded && !acct.loggedIn ? [] : [['account', 'user', t('set.account')]]),
     ['streams', 'video', t('set.streams')],
+    ['goktungu', 'link', t('gk.tab')],
     ['about', 'bolt', t('set.about')],
   ];
+  const gk0 = window.api.gk ? await window.api.gk().catch(() => null) : null;
   const email = (acct.user && acct.user.email) || acct.email || '';
   const protoList = ['rtsp', 'rtp', 'udp', 'srt', 'rtmp', 'http', 'https', 'hls', 'tcp', 'tls'].filter((p) => p === 'rtsp' || about.protocols.includes(p));
   const body = h(`<div class="set-wrap">
@@ -135,6 +137,24 @@ async function openSettings(s, startTab = 'general') {
           ${esc(t('set.hwaccels'))}: ${esc(about.hwaccels.join(', ') || t('set.none'))}</div>
       </section>
 
+      <section data-page="goktungu">
+        <div class="section-title solo">${esc(t('gk.title'))}</div>
+        <small class="hint">${esc(t('gk.intro'))}</small>
+        <div class="acct-box">
+          <div class="field"><label>${esc(t('gk.server'))}</label><input class="input mono" id="gk-server" spellcheck="false" placeholder="https://goktungu.com"></div>
+          <div class="field"><label>${esc(t('gk.email'))}</label><input class="input" id="gk-email" type="email" spellcheck="false" autocomplete="off"></div>
+          <div class="field"><label>${esc(t('gk.password'))}</label><input class="input" id="gk-pass" type="password" autocomplete="new-password"></div>
+          <div class="acct-status">${icon('link')}<span id="gk-status"></span></div>
+          <div class="acct-actions">
+            <button class="btn sm primary" type="button" id="gk-save">${icon('check')}${esc(t('gk.connect'))}</button>
+            <button class="btn sm" type="button" id="gk-refresh">${icon('refresh')}${esc(t('gk.refresh'))}</button>
+            <span style="flex:1"></span>
+            <button class="btn sm danger solo" type="button" id="gk-clear">${icon('trash')}${esc(t('gk.remove'))}</button>
+          </div>
+        </div>
+        <div id="gk-list"></div>
+      </section>
+
       <section data-page="about">
         <div class="about-head">
           <img src="../../build/icon.png" alt="">
@@ -181,6 +201,31 @@ async function openSettings(s, startTab = 'general') {
   };
   body.querySelectorAll('#s-theme button').forEach((b) => (b.onclick = () => setTheme(b.dataset.v)));
   body.querySelectorAll('#s-theme button').forEach((b) => b.classList.toggle('on', b.dataset.v === appTheme));
+
+  // Göktungu köprüleri: hesap bu bilgisayarda saklanır, işlemler anında uygulanır
+  const gkPaint = (g) => {
+    if (!g) { q('#gk-status').textContent = t('gk.st.none'); q('#gk-list').innerHTML = ''; return; }
+    const err = g.error ? tOpt(`gk.err.${g.error}`, g.detail || g.error) : '';
+    q('#gk-status').textContent = !g.configured ? t('gk.st.none') : err || (g.state === 'on' ? t('gk.st.on', { firm: g.firm || g.email }) : g.list.length ? t('gk.st.ready', { email: g.email }) : t('gk.st.saved', { email: g.email }));
+    q('#gk-status').parentElement.classList.toggle('err', !!err);
+    q('#gk-pass').placeholder = g.configured ? t('gk.passKept') : '';
+    q('#gk-clear').classList.toggle('hidden', !g.configured && !g.email);
+    q('#gk-refresh').classList.toggle('hidden', !g.configured);
+    q('#gk-list').innerHTML = !g.configured ? '' : g.list.length
+      ? `<div class="section-title">${esc(t('gk.bridges'))}</div><div class="gk-rows">${g.list.map((k) => `<div class="gk-row ${k.online ? 'on' : ''}"><i></i><b>${esc(k.name)}</b><span>${esc(k.host || '')}</span><em>${esc(t(k.online ? 'gk.online' : 'gk.offline'))}</em></div>`).join('')}</div><small class="hint">${esc(t('gk.use'))}</small>`
+      : (err ? '' : `<small class="hint">${esc(t('gk.noBridges'))}</small>`);
+  };
+  if (gk0) { q('#gk-server').value = gk0.server === 'https://goktungu.com' ? '' : gk0.server; q('#gk-email').value = gk0.email || ''; }
+  gkPaint(gk0);
+  const gkBusy = async (btn, fn) => { btn.disabled = true; q('#gk-status').textContent = t('gk.st.trying'); try { const r = await fn(); gkPaint(r.state); return r; } finally { btn.disabled = false; } };
+  q('#gk-save').onclick = async (e) => {
+    const r = await gkBusy(e.currentTarget, () => window.api.gkSet({ server: q('#gk-server').value, email: q('#gk-email').value, password: q('#gk-pass').value }));
+    q('#gk-pass').value = '';
+    if (r.ok && r.state.configured) toast(t('gk.done', { n: r.state.list.length }), { type: 'ok' });
+    else if (!r.ok) toast(tOpt(`gk.err.${r.code}`, r.detail || r.code), { type: 'err', timeout: 6000 });
+  };
+  q('#gk-refresh').onclick = (e) => gkBusy(e.currentTarget, () => window.api.gkRefresh());
+  q('#gk-clear').onclick = async (e) => { q('#gk-email').value = ''; q('#gk-pass').value = ''; await gkBusy(e.currentTarget, () => window.api.gkSet({ server: q('#gk-server').value, email: '', password: '', clear: true })); };
 
   // Hesap bölümündeki işlemler anında uygulanır (Kaydet beklemez)
   q('#s-sync').onchange = async (e) => {

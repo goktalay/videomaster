@@ -1143,7 +1143,7 @@ ipcMain.handle('drone:duplicate', (_e, id) => {
   broadcastStore();
 });
 ipcMain.handle('drone:open', (_e, id) => openDrone(id));
-ipcMain.handle('drone:ports', async () => { try { return await require('./drone/link').listSerialPorts(); } catch { return []; } });
+ipcMain.handle('drone:ports', async (_e, via) => { try { const g = GK.viaId(via); return g ? await gk.ports(g) : await require('./drone/link').listSerialPorts(); } catch { return []; } });
 ipcMain.handle('drone:connect', (_e, id) => drones().connect(id));
 ipcMain.handle('drone:disconnect', (_e, id) => { drones().close(id); return null; });
 ipcMain.handle('drone:state', (_e, id) => drones().state(id));
@@ -1514,12 +1514,21 @@ function setNet(v) {
     ice: Array.isArray(src.ice) ? src.ice : [],
   };
 }
-const publicNet = () => (EMBED && netInfo.me ? { me: netInfo.me, name: netInfo.name, list: netInfo.list } : null);
-const netName = (id, fallback) => { const d = netInfo.list.find((x) => x.id === id); return (d && d.name) || fallback || t('via.unknown'); };
-const viaRoute = (kind, r) => (hub && r && r.via && netInfo.me && r.via !== netInfo.me ? { to: r.via, rec: { kind, id: r.id } } : null);
-const viaLabel = (r) => (EMBED && r && r.via && netInfo.me && r.via !== netInfo.me ? t('via.through', { name: netName(r.via, r.viaName) }) : '');
+// Göktungu köprüleri (src/goktungu.js): hesap bu bilgisayarda durur (store.local), eşitlemeye girmez; parola şifreli saklanır
+const GK = require('./goktungu');
+const gkConf = () => { const g = (store && store.local && store.local.goktungu) || {}; return { server: g.server || '', email: g.email || '', password: decrypt(g.pass || '') }; };
+const gk = GK.createHub({ config: gkConf });
+GK.set(gk);
+if (process.env.MUI_TRACE) global.__vdmGk = gk;   // yalnız sınamada: hesap durumu okunur
+const gkPublic = () => ({ ...gk.status(), server: gkConf().server || GK.DEFAULT_SERVER, list: gk.cached() });
+gk.on('change', () => { try { broadcast('gk:changed', gkPublic()); } catch { /* pencere yok */ } });
+const gkList = () => (gk.status().configured ? gk.cached().map((k) => ({ id: k.via, name: k.name, online: k.online })) : []);
+const publicNet = () => { const own = EMBED && netInfo.me; const g = gkList(); return own || gk.status().configured ? { me: own ? netInfo.me : '', name: own ? netInfo.name : '', list: own ? netInfo.list : [], gk: g } : null; };
+const netName = (id, fallback) => { const g = GK.viaId(id); if (g) return gk.name(g) || fallback || t('via.gkUnknown'); const d = netInfo.list.find((x) => x.id === id); return (d && d.name) || fallback || t('via.unknown'); };
+const viaRoute = (kind, r) => { const g = r && GK.viaId(r.via); if (g) return { gk: g }; return hub && r && r.via && netInfo.me && r.via !== netInfo.me ? { to: r.via, rec: { kind, id: r.id } } : null; };
+const viaLabel = (r) => (r && GK.viaId(r.via) ? t('via.through', { name: netName(r.via, r.viaName) }) : EMBED && r && r.via && netInfo.me && r.via !== netInfo.me ? t('via.through', { name: netName(r.via, r.viaName) }) : '');
 const connFor = (c) => ({ ...SCHEMA.normalize(plainConn(c)), bridge: viaRoute('cam', c) });
-const droneLink = (d) => { const b = viaRoute('drone', d); return { ...DRONE.linkConfig(d), bridge: b && { ...b, text: `${netName(d.via, d.viaName)} · ${DRONE.display(d)}` } }; };
+const droneLink = (d) => { const b = viaRoute('drone', d); const text = b && `${netName(d.via, d.viaName)} · ${DRONE.display(d)}`; return { ...DRONE.linkConfig(d), bridge: b && b.to ? { ...b, text } : null, gk: b && b.gk ? { id: b.gk, text } : null }; };
 // Form "kaynak" göndermediyse: yeni kayıt bu bilgisayarın olur, var olan kayıt olduğu gibi kalır
 function viaOf(form, prev) {
   if (form.via !== undefined) return {};
@@ -1569,7 +1578,24 @@ onPipe('bridge:open', (p) => p.o.onOpen());
 onPipe('bridge:data', (p, d) => { if (typeof d === 'string') p.o.onMessage(d); else if (d) p.o.onMessage(Buffer.from(d)); });
 onPipe('bridge:ack', (p, n) => p.o.onAck(Number(n) || 0));
 onPipe('bridge:end', (p, why) => p.end(String(why || 'ended')));
-ipcMain.handle('net:get', () => publicNet());
+// Kaynak listesi açılırken köprü listesi tazelenir (en çok 4 sn beklenir; merkez yanıt vermezse eldeki liste gösterilir)
+ipcMain.handle('net:get', async () => { if (gk.status().configured) await Promise.race([gk.bridges().catch(() => null), new Promise((r) => setTimeout(r, 4000))]); return publicNet(); });
+ipcMain.handle('gk:get', () => gkPublic());
+ipcMain.handle('gk:set', async (_e, form) => {
+  const f = form || {}; const prev = (store.local && store.local.goktungu) || {};
+  const server = String(f.server || '').trim().slice(0, 200); const email = String(f.email || '').trim().slice(0, 200);
+  try { GK.serverUrl(server); } catch (e) { return { ok: false, code: e.code || 'gk_offline', state: gkPublic() }; }
+  // Parola alanı boş bırakıldıysa kayıtlı parola korunur
+  const pass = f.password ? encrypt(String(f.password).slice(0, 400)) : (f.clear || !email ? '' : prev.pass || '');
+  store.local = { ...(store.local || {}), goktungu: { server, email, pass } };
+  saveStore({ sync: false });
+  gk.reset();
+  if (!email || !pass) { broadcastStore(); return { ok: true, state: gkPublic() }; }
+  try { await gk.bridges({ fresh: true }); } catch (e) { return { ok: false, code: e.code || 'gk_offline', detail: e.message, state: gkPublic() }; }
+  broadcastStore();
+  return { ok: true, state: gkPublic() };
+});
+ipcMain.handle('gk:refresh', async () => { try { await gk.bridges({ fresh: true }); return { ok: true, state: gkPublic() }; } catch (e) { return { ok: false, code: e.code || 'gk_offline', detail: e.message, state: gkPublic() }; } });
 function startBridge() {
   setNet(EMBED.net);
   hub = BRIDGE.createBridge({

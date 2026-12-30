@@ -155,3 +155,12 @@
 .out-size { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .out-size svg.i { color: var(--c, var(--accent)); width: 15px; height: 15px; }
 @media (max-width: 760px) { .presets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Ayarlar → Göktungu: köprü listesi */
+.gk-rows { display: grid; gap: 6px; }
+.gk-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) minmax(0, auto) auto; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); }
+.gk-row i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.gk-row.on i { background: var(--ok); }
+.gk-row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gk-row span, .gk-row em { color: var(--text-2); font-size: 12.5px; font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-status.err { color: var(--err); }

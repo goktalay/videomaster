@@ -75,8 +75,88 @@ class UdpProxy {
   close() { this.closed = true; clearTimeout(this.timer); if (this.far) this.far.close(); try { this.sock.close(); } catch { /* kapalı */ } }
 }
 
-// c: normalleştirilmiş bağlantı, c.bridge = { to, rec }. Dönen: { conn (yerel uçlara çevrilmiş), over, close() }
+// ---- Göktungu köprüsü üzerinden kamera (src/goktungu.js) ----
+// Kamerayı köprü bilgisayarı açar ve JPEG kareleri gönderir; burada 127.0.0.1'de bir MJPEG ucu kurulur ve oturum onu okur.
+// Kaynak tektir: ffmpeg yeniden bağlansa da köprüdeki yayın yeniden açılmaz; son izleyici ayrıldıktan 15 sn sonra kapanır.
+const GK_FPS = 15; const GK_WIDTH = 1280; const GK_IDLE_MS = 15000; const GK_BOUNDARY = 'gkkare';
+
+// Kayıt → köprünün kamera tanımı { isim, protokol, url, fps, genislik }
+function gkCamera(c) {
+  let protokol = c.protocol; let url = '';
+  switch (c.protocol) {
+    case 'rtsp': url = A.directUrl(c); break;
+    case 'http': protokol = ['mjpeg', 'mpjpeg'].includes(c.inputFormat) || /mjpe?g/i.test(c.path || '') ? 'mjpeg' : 'http'; url = A.directUrl(c); break;
+    case 'rtmp': url = A.directUrl(c); break;
+    case 'tcp': case 'srt': case 'udp': if (c.tcpListen || c.srtMode === 'listener') throw unsupported(); url = A.directUrl(c); break;
+    case 'custom': {
+      // "donanim:0" → köprü bilgisayarına takılı kamera (sıra numarası); başka her adres köprüdeki ffmpeg'e olduğu gibi verilir
+      const dev = /^\s*(?:donanim|donanım|device|cam)\s*:\s*(\d+)\s*$/i.exec(c.url || '');
+      if (dev) { protokol = 'donanim'; url = dev[1]; } else { url = String(c.url || '').trim(); protokol = /^rtsps?:/i.test(url) ? 'rtsp' : 'akis'; }
+      break;
+    }
+    default: throw unsupported();   // rtp / sdp: köprü yalnız adresle açılan kaynakları okur
+  }
+  if (!url) throw unsupported();
+  return { isim: String(c.name || '').slice(0, 120), protokol, url, fps: GK_FPS, genislik: GK_WIDTH };
+}
+
+class GkCam {
+  constructor(gk, id, kamera, onError) { this.gk = gk; this.id = id; this.kamera = kamera; this.onError = onError; this.server = null; this.clients = new Set(); this.src = null; this.idle = null; this.closed = false; }
+
+  listen() {
+    return new Promise((resolve, reject) => {
+      const server = this.server = require('http').createServer((req, res) => this._serve(res));
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+    });
+  }
+
+  _serve(res) {
+    if (this.closed) { res.destroy(); return; }
+    clearTimeout(this.idle); this.idle = null;
+    res.writeHead(200, { 'Content-Type': `multipart/x-mixed-replace; boundary=${GK_BOUNDARY}`, 'Cache-Control': 'no-store', Connection: 'close' });
+    res.flushHeaders();   // başlık hemen gider: okuyan taraf ilk kareyi beklerken bağlantıyı kurulmuş görür
+    this.clients.add(res);
+    res.on('error', () => {});
+    res.on('close', () => { this.clients.delete(res); if (!this.clients.size && !this.closed) this.idle = setTimeout(() => this._stop(), GK_IDLE_MS); });
+    this._start();
+  }
+
+  _start() {
+    if (this.src) return;
+    const src = this.src = { h: null, dead: false };
+    const fail = (e) => { if (this.src === src) this.src = null; if (src.dead) return; src.dead = true; for (const r of [...this.clients]) r.destroy(); if (this.onError && !this.closed) this.onError(e); };
+    this.gk.video(this.id, this.kamera, {
+      frame: (jpeg) => {
+        if (src.dead) return;
+        for (const r of this.clients) {
+          if (r.writableLength > 4 * 1024 * 1024) continue;   // okumayan izleyicide kare biriktirilmez
+          r.write(`--${GK_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`); r.write(jpeg); r.write('\r\n');
+        }
+      },
+      end: fail,
+    }).then((h) => { if (src.dead) h.close(); else src.h = h; }, fail);
+  }
+
+  _stop() { const s = this.src; this.src = null; if (s) { s.dead = true; if (s.h) s.h.close(); } }
+
+  close() { this.closed = true; clearTimeout(this.idle); this._stop(); for (const r of [...this.clients]) r.destroy(); this.clients.clear(); if (this.server) { try { this.server.close(); } catch { /* kapalı */ } this.server = null; } }
+}
+
+async function localizeGk(c, { onError } = {}) {
+  const gk = require('../goktungu').get();
+  if (!gk) throw Object.assign(new Error('göktungu: not available'), { vmCode: 'gk_no_account' });
+  const cam = new GkCam(gk, c.bridge.gk, gkCamera(c), onError);
+  const port = await cam.listen();
+  const n = { ...c, bridge: null, protocol: 'http', secure: false, host: '127.0.0.1', port, path: '/kamera.mjpg', username: '', password: '', httpHeaders: '', inputFormat: 'mpjpeg' };
+  const over = {};
+  for (const k of Object.keys(n)) if (k !== 'bridge' && n[k] !== c[k]) over[k] = n[k];
+  return { conn: n, over, close: () => cam.close() };
+}
+
+// c: normalleştirilmiş bağlantı, c.bridge = { to, rec } ya da { gk: köprü no }. Dönen: { conn (yerel uçlara çevrilmiş), over, close() }
 async function localize(c, hub, { onError } = {}) {
+  if (c.bridge && c.bridge.gk) return localizeGk(c, { onError });
   const b = c.bridge; const parts = []; const n = { ...c, bridge: null };
   const close = () => { for (const p of parts.splice(0)) { try { p.close(); } catch { /* kapalı */ } } };
   if (!hub) throw Object.assign(new Error('bridge: not available'), { vmCode: 'bridge_offline' });
@@ -128,4 +208,4 @@ async function localize(c, hub, { onError } = {}) {
   return { conn: n, over, close };
 }
 
-module.exports = { localize, TcpProxy, UdpPull, UdpProxy };
+module.exports = { localize, gkCamera, GkCam, TcpProxy, UdpPull, UdpProxy };

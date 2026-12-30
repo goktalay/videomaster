@@ -61,7 +61,7 @@ class CameraDriver extends EventEmitter {
     this.port = Number(conn.camCtrlPort) || opts.port || 0;
     this.localPort = conn.camLocalPort === undefined || conn.camLocalPort === null ? (opts.localPort || 0) : Number(conn.camLocalPort) || 0;
     this.transport = opts.transport === 'tcp' ? 'tcp' : 'udp';
-    this.bridge = conn.bridge || null; // { to, rec }: kontrol bağlantısı kaynak bilgisayardan açılır
+    this.bridge = conn.bridge && conn.bridge.to ? conn.bridge : null; // { to, rec }: kontrol bağlantısı kaynak bilgisayardan açılır (Göktungu köprüsü yalnız görüntü taşır)
     this.sock = null;
     this.link = null;
     this.connected = false;

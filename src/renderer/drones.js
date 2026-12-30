@@ -16,6 +16,7 @@ async function editDrone(drone, folderId) {
   const grid = body.querySelector('.cf-grid');
   const via = await viaField(drone);   // bağlantı kaynağı (connform.js)
   if (via) body.querySelector('.cf-via-slot').replaceWith(via.el);
+  if (via) via.onChange(() => { const l = body.querySelector('#drPorts'); if (l) l.innerHTML = ''; });   // kaynak değişince eski port listesi geçersiz
   const input = (k) => body.querySelector(`[data-k="${k}"]`);
   for (const f of DRONE.FIELDS) {
     const span = Math.min(f.span || 1, cols);
@@ -34,7 +35,7 @@ async function editDrone(drone, folderId) {
     grid.appendChild(node);
   }
   const scan = async () => {
-    const ports = await window.api.dronePorts();
+    const ports = await window.api.dronePorts(via ? via.value().via : '');   // kaynak bir Göktungu köprüsüyse portlar o bilgisayardan sorulur
     body.querySelector('#drPorts').innerHTML = ports.map((p) => `<option value="${esc(p.path)}">${esc(p.friendly || p.manufacturer || '')}</option>`).join('');
     if (ports.length && !input('serialPort').value) { input('serialPort').value = ports[0].path; read(); }
     return ports;

@@ -37,6 +37,11 @@ contextBridge.exposeInMainWorld('api', {
   getStore: () => ipcRenderer.invoke('store:get'),
   net: () => ipcRenderer.invoke('net:get'),   // Master UI içinde: { me, name, list } (bağlantı kaynağı seçimi); değilse null
   onNetChanged: on('net:changed'),
+  // Göktungu köprüleri: hesap durumu ve köprü listesi (ayarlar sayfası)
+  gk: () => ipcRenderer.invoke('gk:get'),
+  gkSet: (form) => ipcRenderer.invoke('gk:set', form),
+  gkRefresh: () => ipcRenderer.invoke('gk:refresh'),
+  onGkChanged: on('gk:changed'),
   onStoreChanged: on('store:changed'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
 
@@ -94,7 +99,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteDrone: (id) => ipcRenderer.invoke('drone:delete', id),
   duplicateDrone: (id) => ipcRenderer.invoke('drone:duplicate', id),
   openDrone: (id) => ipcRenderer.invoke('drone:open', id),
-  dronePorts: () => ipcRenderer.invoke('drone:ports'),
+  dronePorts: (via) => ipcRenderer.invoke('drone:ports', via),
   droneConnect: (id) => ipcRenderer.invoke('drone:connect', id),
   droneDisconnect: (id) => ipcRenderer.invoke('drone:disconnect', id),
   droneState: (id) => ipcRenderer.invoke('drone:state', id),
